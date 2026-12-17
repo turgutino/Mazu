@@ -209,7 +209,7 @@ pip install mazu-web
 cd your-project && mazu-web      # http://127.0.0.1:8765
 ```
 
-Its chat tab keeps its own copy of the chat loop, so it does not yet have `mazu chat --max-cost` or the final session total described above; its Run, Explore, and Council tabs share the same code as the terminal.
+Its chat tab keeps its own copy of the chat loop (supporting `max_cost` limits and final session spend totals); its Run, Explore, and Council tabs share the same code as the terminal.
 
 ## Contributing
 

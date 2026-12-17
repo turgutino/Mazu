@@ -38,7 +38,7 @@ Each goal has a way to tell whether it worked; a change that does not move its n
 - `restore` is a sequence of steps, not one transaction. Interrupting it between steps can leave code, memory, and skills out of step (4 of 7 steps), and running it again repairs that in every tested case (`tests/test_checkpoint_restore_interruption.py`). Still untested: a process killed mid-write.
 - Auto-extracted memory is injected as established fact with no trust level, and contradictions are only logged (goal 2).
 - The pricing table lags newer models; unpriced models cannot be cost-limited.
-- mazu-web keeps its own copy of the chat loop, so loop-level improvements (such as chat `--max-cost`) do not reach its Chat tab; consolidating onto shared code is part of its planned UI rework.
+- mazu-web keeps its own copy of the chat loop, so future loop-level improvements do not reach its Chat tab automatically (chat `max_cost` and final session spend total are now supported); consolidating onto shared code is part of its planned UI rework.
 
 ## Directional (not committed)
 
