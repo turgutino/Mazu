@@ -32,8 +32,8 @@ Each goal has a way to tell whether it worked; a change that does not move its n
 
 ## Known gaps, first in the queue
 
-- `run_skill` is not confirmation-gated in `mazu run`, and skills run unsandboxed with Mazu's environment.
-- The shell denylist is five patterns and the allowlist only checks how a command starts; neither parses shell syntax. A real answer is running unattended agents in a container or similar isolation.
+- Skills run unsandboxed with Mazu's environment (now confirmation-gated in `mazu run` unless `--allow-shell`).
+- The shell denylist is a fixed regex backstop (covering broad-target recursive deletes, system dirs, forced `git clean`, etc.) and the allowlist only checks how a command starts; neither parses shell syntax. A real answer is running unattended agents in a container or similar isolation.
 - No verification step: the agent decides when it is finished, and was observed editing existing tests to make its own change pass. A `--protect-tests` prompt rule looked helpful in a pilot (19/25 versus 10/15) but did not hold up in a pre-registered confirmation run (24/35 versus 25/35 on real bugs, 24/27 versus 27/27 on injected bugs), so it stays an off-by-default experiment. The one real-bug task the agent never solves, `restore-open-connection` (0 of 22 trials), points at what is missing: a way to look at runtime state instead of only reading code.
 - `restore` is a sequence of steps, not one transaction. Interrupting it between steps can leave code, memory, and skills out of step (4 of 7 steps), and running it again repairs that in every tested case (`tests/test_checkpoint_restore_interruption.py`). Still untested: a process killed mid-write.
 - Auto-extracted memory is injected as established fact with no trust level, and contradictions are only logged (goal 2).

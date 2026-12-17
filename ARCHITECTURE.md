@@ -93,8 +93,8 @@ Provider instances are process-wide singletons shared across threads (mazu-web r
 ## Tool execution and where it is gated
 
 - **Chat (`agent/loop.py`):** every tool marked `destructive` (file writes and edits, `run_shell`, `run_skill`) asks for confirmation unless auto-approve is on. For `run_shell`, the denylist and any `--shell-allowlist` are checked first.
-- **Run (`agent/autonomous.py`):** the denylist and allowlist are checked for `run_shell`, which then asks unless `--allow-shell`. **Other destructive tools, including `run_skill`, are not gated here** (file edits are meant to proceed unattended, protected by checkpoints). See the caveats.
-- The denylist (`shell.SHELL_DENYLIST`) is five regular expressions; the allowlist compares only the start of the command string. Neither parses shell syntax.
+- **Run (`agent/autonomous.py`):** the denylist and allowlist are checked for `run_shell`, which then asks unless `--allow-shell`; `run_skill` also asks unless `--allow-shell` (or `--dry-run`). File edits proceed unattended, protected by checkpoints.
+- The denylist (`shell.SHELL_DENYLIST`) is a fixed list of regular expressions covering broad-target recursive deletes (POSIX/cmd/PowerShell), system-directory deletes, forced `git clean`, `git push --force`, `.ssh/`, `sudo`, and `format X:`; the allowlist compares only the start of the command string. Neither parses shell syntax.
 
 ## Memory
 
@@ -131,7 +131,7 @@ A git subtlety if you touch this code: `git diff <commit> HEAD` compares two com
 ## Known structural caveats
 
 - **Restore is sequential, not atomic.** An interruption between its steps can leave code rolled back while memory or skills are not. `tests/test_checkpoint_restore_interruption.py` makes each of the 7 steps fail in turn: 4 of them leave a mixed state, and running restore again repaired all of them. A process killed in the middle of writing a file (power loss, `kill -9`) is not covered.
-- **`run_skill` is ungated in `mazu run`**, and skills run with Mazu's privileges and environment without isolation.
+- **`run_skill` is unsandboxed:** skills run with Mazu's privileges and environment without isolation (gated behind confirmation unless `--allow-shell`).
 - **The shell denylist and allowlist are string matching**, not a sandbox.
 - **mazu-web duplicates the chat loop** (`mazu_web/chat_session.py`) instead of calling `agent/loop.py`, so chat-loop changes here (such as `--max-cost`) do not reach its Chat tab automatically; its Run, Explore, and Council tabs call the same functions as the terminal.
 - **No verification step in the agent loop:** the model decides when it is finished.

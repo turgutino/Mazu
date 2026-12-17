@@ -373,3 +373,111 @@ def test_chat_denylist_message_explains_why(tmp_path, monkeypatch):
     assert actions[0]["outcome"] == "blocked"
     assert "sudo" in actions[0]["output_summary"].lower()
     assert not marker.exists()
+
+
+# ---------------------------------------------------------------------------
+# run_skill confirmation gating -- mazu run
+# ---------------------------------------------------------------------------
+
+
+def _run_skill_stub_tool(marker: Path) -> Tool:
+    def handler(inp: dict) -> ToolResult:
+        marker.write_text(inp.get("name", ""))
+        return ToolResult("skill ran")
+
+    return Tool(
+        name="run_skill",
+        description="stub run_skill",
+        input_schema={"type": "object", "properties": {"name": {"type": "string"}}},
+        handler=handler,
+        destructive=True,
+    )
+
+
+def test_run_gates_run_skill_when_allow_shell_is_false_and_declined(tmp_path, monkeypatch):
+    checkpoint_manager = CheckpointManager(tmp_path)
+    marker = tmp_path / "skill_ran.txt"
+    registry = ToolRegistry()
+    registry.register(_run_skill_stub_tool(marker))
+    action_log_store = ActionLogStore(tmp_path / "action_log.db")
+
+    responses = iter(
+        [
+            _tool_use_response("run_skill", {"name": "demo_skill", "args": {}}),
+            _end_turn_response(),
+        ]
+    )
+    monkeypatch.setattr(autonomous_module, "run_turn", lambda *a, **k: next(responses))
+    monkeypatch.setattr(autonomous_module, "safe_confirm", lambda prompt="": False)
+
+    run_autonomous(
+        registry=registry,
+        task="run saved skill",
+        session_id="s1",
+        checkpoint_manager=checkpoint_manager,
+        max_steps=5,
+        allow_shell=False,
+        action_log_store=action_log_store,
+    )
+
+    assert not marker.exists()
+    actions = ActionLogStore(tmp_path / "action_log.db").session_actions("s1")
+    assert actions[0]["tool_name"] == "run_skill"
+    assert actions[0]["outcome"] == "declined"
+
+
+def test_run_allows_run_skill_when_confirmed(tmp_path, monkeypatch):
+    checkpoint_manager = CheckpointManager(tmp_path)
+    marker = tmp_path / "skill_ran.txt"
+    registry = ToolRegistry()
+    registry.register(_run_skill_stub_tool(marker))
+
+    responses = iter(
+        [
+            _tool_use_response("run_skill", {"name": "demo_skill", "args": {}}),
+            _end_turn_response(),
+        ]
+    )
+    monkeypatch.setattr(autonomous_module, "run_turn", lambda *a, **k: next(responses))
+    monkeypatch.setattr(autonomous_module, "safe_confirm", lambda prompt="": True)
+
+    run_autonomous(
+        registry=registry,
+        task="run saved skill",
+        session_id="s1",
+        checkpoint_manager=checkpoint_manager,
+        max_steps=5,
+        allow_shell=False,
+    )
+
+    assert marker.read_text() == "demo_skill"
+
+
+def test_run_skips_prompt_for_run_skill_when_allow_shell_is_true(tmp_path, monkeypatch):
+    checkpoint_manager = CheckpointManager(tmp_path)
+    marker = tmp_path / "skill_ran.txt"
+    registry = ToolRegistry()
+    registry.register(_run_skill_stub_tool(marker))
+
+    def _fail_if_prompted(prompt=""):
+        raise AssertionError("safe_confirm should not be called when allow_shell=True")
+
+    responses = iter(
+        [
+            _tool_use_response("run_skill", {"name": "demo_skill", "args": {}}),
+            _end_turn_response(),
+        ]
+    )
+    monkeypatch.setattr(autonomous_module, "run_turn", lambda *a, **k: next(responses))
+    monkeypatch.setattr(autonomous_module, "safe_confirm", _fail_if_prompted)
+
+    run_autonomous(
+        registry=registry,
+        task="run saved skill",
+        session_id="s1",
+        checkpoint_manager=checkpoint_manager,
+        max_steps=5,
+        allow_shell=True,
+    )
+
+    assert marker.read_text() == "demo_skill"

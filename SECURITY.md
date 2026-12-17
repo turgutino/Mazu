@@ -17,8 +17,8 @@ Mazu runs on your own machine: the agent loop, tool execution, memory database, 
 **What exists:**
 
 - **File tools** (`mazu/tools/fs.py`) are confined to the project root, including through symlinks.
-- **Confirmation.** In `mazu chat`, every destructive tool call (file writes and edits, shell commands, running a skill) asks first unless you enable auto-approve. In `mazu run`, shell commands ask unless `--allow-shell` is passed.
-- **A shell denylist** (`mazu/tools/shell.py`) blocks five patterns: `rm -rf /`, `git push --force`, paths under `.ssh/`, `sudo`, and `format X:`.
+- **Confirmation.** In `mazu chat`, every destructive tool call (file writes and edits, shell commands, running a skill) asks first unless you enable auto-approve. In `mazu run`, `run_shell` and `run_skill` ask unless `--allow-shell` is passed.
+- **A shell denylist** (`mazu/tools/shell.py`) blocks `rm -rf /`, broad-target recursive deletes (`.`, `..`, `*`, `~`, `$HOME`, drive roots across POSIX/cmd/PowerShell), deletes targeting system directories, forced `git clean`, `git push --force`, paths under `.ssh/`, `sudo`, and `format X:`.
 - **`--shell-allowlist`**, opt-in, restricts commands to ones that start with a listed program name.
 - **`--dry-run`** previews a run without writing files or executing commands.
 - **Checkpoints** can undo file and memory changes.
@@ -26,9 +26,9 @@ Mazu runs on your own machine: the agent loop, tool execution, memory database, 
 
 **What does not exist (do not rely on these):**
 
-- **The denylist is not a sandbox.** It is a few regular expressions and is bypassed by equivalent commands (for example `rm -rf ~`, `git push -f`, `su`, PowerShell deletions, or a Python one-liner), by commands that touch files outside the project, and by anything not on the list.
+- **The denylist is not a sandbox.** It is a fixed set of regular expressions and is bypassed by equivalent commands (for example `git push -f`, `su`, or a Python one-liner), by commands that touch files outside the project, and by anything not on the list.
 - **The allowlist only checks the start of a command.** A compound command such as `git status; other-command` passes an allowlist of `git`.
-- **Skills are arbitrary Python** executed as a subprocess with the same privileges and environment variables as Mazu itself, including any API keys in the environment, and no isolation. In `mazu run`, saved skills are executed **without a confirmation prompt** and `--allow-shell` does not govern them; in `mazu chat` they ask first. A skill written by the agent, or one you did not review, is equivalent to running arbitrary code.
+- **Skills are arbitrary Python** executed as a subprocess with the same privileges and environment variables as Mazu itself, including any API keys in the environment, and no isolation. In `mazu chat` they ask first; in `mazu run` they ask unless `--allow-shell` is passed. A skill written by the agent, or one you did not review, is equivalent to running arbitrary code.
 - **Checkpoints cannot undo external actions**, such as a push, a sent request, or anything outside the project directory and Mazu's own state.
 - **Memory is trusted.** Facts extracted automatically from a session are stored and later shown to the model as established context. Content the agent read (a file, a command's output) can end up in memory, and Mazu does not verify or label it. If you work with untrusted repositories, review `mazu memory list` and use `mazu memory forget` on anything wrong.
 - **`restore` is not atomic.** If a rollback is interrupted partway, code may be restored while memory or skills are not. Running the rollback again repaired every interruption point in the project's tests, which simulate a failure between steps; a process killed mid-write is not covered.
@@ -41,7 +41,7 @@ These are documented tradeoffs and are tracked in [ROADMAP.md](ROADMAP.md):
 
 - A shell command's working directory is a starting point, not a boundary: a single approved command can `cd ..` out of it.
 - The denylist and allowlist are not exhaustive, as described above.
-- Skills have no extra sandboxing, and `mazu run` does not gate them.
+- Skills have no extra sandboxing (gated behind confirmation unless `--allow-shell`).
 - Memory has no trust levels.
 
 If you believe one of these should be treated differently, open a regular issue to discuss the design. A concrete bypass of a protection that is *claimed* above (for example, a path that escapes the root-confined file tools) is a vulnerability: report it privately.

@@ -485,6 +485,25 @@ def _execute_round(
                         }
                     )
                     continue
+        elif tool.name == "run_skill" and not allow_shell and not dry_run:
+            # Saved skills execute arbitrary Python in a subprocess with Mazu's
+            # privileges and environment, so gate them behind the same confirmation
+            # prompt as run_shell unless --allow-shell or --dry-run is active.
+            print(f"\n[confirm] run_skill({block['input']})")
+            if not safe_confirm("Run this? [y/N] "):
+                record_action(
+                    action_log_store, session_id, "run", tool.name, block["input"],
+                    "declined", "User declined to run this tool.",
+                )
+                tool_results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": block["id"],
+                        "content": "User declined to run this tool.",
+                        "is_error": True,
+                    }
+                )
+                continue
 
         result = tool.handler(block["input"])
         if result.is_error:
