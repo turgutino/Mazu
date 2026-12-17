@@ -193,6 +193,19 @@ def check_gitignore(root: Path) -> CheckResult:
     )
 
 
+def check_pending_restore(root: Path) -> CheckResult:
+    from mazu.checkpoint.manager import CheckpointManager
+
+    pending_id = CheckpointManager(root, auto_recover=False).pending_restore()
+    if pending_id is None:
+        return CheckResult("Checkpoints", "ok", "no interrupted rollback")
+    return CheckResult(
+        "Checkpoints",
+        "warn",
+        f"interrupted rollback to {pending_id} — run `mazu doctor --fix` or `mazu rollback {pending_id}` to finish recovery",
+    )
+
+
 def check_curator() -> CheckResult:
     """Purely informational, never "fail" -- Curator being unconfigured is the
     normal, fully-supported default state (see mazu/curator/config.py's
@@ -215,6 +228,7 @@ def run_diagnostics(root: Path, live: bool = False) -> list[CheckResult]:
         *check_api_keys(),
         check_project_git_repo(root),
         check_gitignore(root),
+        check_pending_restore(root),
         check_curator(),
     ]
     if live:
@@ -255,5 +269,13 @@ def apply_fixes(root: Path) -> list[str]:
 
         CheckpointManager(root).ensure_git_repo()
         fixed.append("Initialized a git repository (needed for checkpoints)")
+
+    from mazu.checkpoint.manager import CheckpointManager
+
+    cm = CheckpointManager(root, auto_recover=False)
+    pending_id = cm.pending_restore()
+    if pending_id is not None:
+        cm.recover_interrupted_restore()
+        fixed.append(f"Completed interrupted checkpoint rollback to {pending_id}")
 
     return fixed

@@ -82,8 +82,9 @@ def _rank_by_relevance(pool: list, query: str, limit: int) -> list:
 _INTRO_LINES = [
     "## Project Memory (auto-loaded)",
     "The following is prior context about this project from earlier sessions, "
-    "ranked by relevance to the current task. Treat it as ground truth unless the "
-    "current task explicitly contradicts it.",
+    "ranked by relevance to the current task. Entries marked `auto-extracted` were "
+    "summarized automatically from earlier sessions and should be verified against "
+    "current code if anything conflicts; explicit entries reflect direct user decisions.",
     "",
 ]
 
@@ -141,7 +142,8 @@ def _render_within_budget(ordered: list, floor_ids: set) -> tuple[list[str], lis
         header = f"### {CATEGORY_HEADINGS.get(category, category.title())}"
         header_added = False
         for row in rows:
-            entry = f"- [id {row['id']}] {row['title']}: {row['body']} (tags: {row['tags'] or '-'})"
+            source_tag = ", auto-extracted" if row["source"] == "auto_extracted" else ""
+            entry = f"- [id {row['id']}{source_tag}] {row['title']}: {row['body']} (tags: {row['tags'] or '-'})"
             if row["id"] not in floor_ids and char_count + len(entry) > CONTEXT_CHAR_BUDGET:
                 break
             if not header_added:

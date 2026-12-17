@@ -205,19 +205,79 @@ def long_running_server_reason(command: str, root: Path) -> str | None:
     return None
 
 
+def _split_shell_segments(command: str) -> list[str]:
+    """Splits a shell command on unquoted chaining/pipe operators (`&&`, `||`, `;`,
+    `|`, `&`, newlines) so an allowlist can verify every command in a compound
+    pipeline rather than only the first token. Respects single quotes, double
+    quotes, and backslash escapes so e.g. `git commit -m "a; b"` stays one segment.
+    """
+    segments: list[str] = []
+    buf: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\" and not in_single and i + 1 < n:
+            buf.append(ch)
+            buf.append(command[i + 1])
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_single and not in_double:
+            if ch in ("\n", "\r", ";"):
+                segments.append("".join(buf).strip())
+                buf = []
+                i += 1
+                continue
+            if ch in ("&", "|"):
+                segments.append("".join(buf).strip())
+                buf = []
+                if i + 1 < n and command[i + 1] == ch:
+                    i += 2
+                else:
+                    i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    segments.append("".join(buf).strip())
+    return [seg for seg in segments if seg]
+
+
 def is_allowed_by_shell_allowlist(command: str, allowlist: list[str] | None) -> bool:
     """An allowlist is opt-in and additive to the denylist above, not a replacement
     for it -- the denylist backstop always applies regardless of allowlist state. With
     no allowlist configured (the default), every non-denylisted command is allowed,
-    unchanged from before this existed. When an allowlist IS configured, a command is
-    only allowed if it starts with one of the allowed program names as a whole word
-    (e.g. allowlist=["git"] permits "git status" but not "gitx status" or a command
-    that merely mentions "git" later, like "echo git").
+    unchanged from before this existed. When an allowlist IS configured, command
+    substitution (`$(...)` / backticks) is rejected and EVERY unquoted command segment
+    separated by `;`, `&&`, `||`, `|`, `&`, or newlines must start with one of the
+    allowed program names as a whole word (e.g. allowlist=["git"] permits "git status"
+    and `git commit -m "a; b"` but blocks "git status; curl evil" and "gitx status").
     """
     if not allowlist:
         return True
     stripped = command.strip()
-    return any(re.match(rf"{re.escape(name)}\b", stripped) is not None for name in allowlist)
+    if not stripped:
+        return False
+    if re.search(r"\$\(|`", stripped):
+        return False
+    segments = _split_shell_segments(stripped)
+    if not segments:
+        return False
+    return all(
+        any(re.match(rf"{re.escape(name)}\b", seg) is not None for name in allowlist)
+        for seg in segments
+    )
 
 
 def _force_kill_process_tree(proc: "subprocess.Popen") -> None:

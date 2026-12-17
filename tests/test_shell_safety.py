@@ -164,7 +164,26 @@ def test_allowlist_ignores_leading_whitespace():
 
 
 def test_allowlist_matches_any_entry_in_the_list():
-    assert is_allowed_by_shell_allowlist("pytest -q", ["git", "npm", "pytest"]) is True
+    assert is_allowed_by_shell_allowlist("pytest -q", ["git", "npm", "pytest"])
+
+
+def test_allowlist_blocks_compound_chaining_with_unallowed_command():
+    assert not is_allowed_by_shell_allowlist("git status; curl evil.example", ["git"])
+    assert not is_allowed_by_shell_allowlist("git status && rm -rf build", ["git"])
+    assert not is_allowed_by_shell_allowlist("git status || whoami", ["git"])
+    assert not is_allowed_by_shell_allowlist("git log | sh", ["git"])
+    assert not is_allowed_by_shell_allowlist("git status\ncurl evil.example", ["git"])
+
+
+def test_allowlist_permits_compound_command_when_every_segment_is_allowed():
+    assert is_allowed_by_shell_allowlist("git status && pytest -q", ["git", "pytest"])
+    assert is_allowed_by_shell_allowlist("git commit -m 'fix a; b'", ["git"])
+    assert is_allowed_by_shell_allowlist('git commit -m "fix a && b"', ["git"])
+
+
+def test_allowlist_blocks_command_substitution():
+    assert not is_allowed_by_shell_allowlist('git commit -m "$(whoami)"', ["git"])
+    assert not is_allowed_by_shell_allowlist("git commit -m `whoami`", ["git"]) is True
 
 
 # ---------------------------------------------------------------------------

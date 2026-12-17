@@ -182,7 +182,7 @@ What Mazu does:
 What it does **not** do — read this before using `--allow-shell` or unattended runs:
 
 - **The denylist is a backstop, not a sandbox.** It matches a fixed set of regex patterns and is easily bypassed by equivalent commands (for example `git push -f`, `su`, or a Python one-liner). Run unattended agents in a disposable directory or container.
-- **`--shell-allowlist` only checks how a command starts.** A compound command such as `git status; something-else` passes an allowlist of `git`.
+- **`--shell-allowlist` checks every unquoted command segment** (split on `;`, `&&`, `||`, `|`, `&`, newlines) and rejects command substitution (`$(...)`, backticks), but it is still not a full shell parser or sandbox (e.g. an allowed interpreter like `python` can still execute arbitrary code).
 - **Skills are arbitrary Python** run as a subprocess with Mazu's privileges and environment, with no isolation. In `mazu chat` they ask for confirmation; in `mazu run` they ask unless `--allow-shell` is passed.
 - Checkpoints undo file and memory changes. They cannot undo an external action such as a push or a network request.
 

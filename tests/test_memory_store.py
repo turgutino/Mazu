@@ -461,3 +461,14 @@ def test_stats_empty_store(store: MemoryStore):
     assert stats["oldest"] is None
     assert stats["newest"] is None
     assert stats["by_category"] == {}
+
+
+def test_build_context_block_labels_auto_extracted_memories_distinctly(store: MemoryStore):
+    from mazu.memory.retrieval import build_context_block
+
+    explicit_id = store.add(category="decision", title="Use Postgres", body="Primary DB", source="explicit")
+    extracted_id = store.add(category="fact", title="Port 8000", body="Dev server port", source="auto_extracted")
+
+    block = build_context_block(store, query="Postgres port")
+    assert f"[id {explicit_id}] Use Postgres:" in block
+    assert f"[id {extracted_id}, auto-extracted] Port 8000:" in block

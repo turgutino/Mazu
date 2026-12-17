@@ -27,7 +27,7 @@ Mazu runs on your own machine: the agent loop, tool execution, memory database, 
 **What does not exist (do not rely on these):**
 
 - **The denylist is not a sandbox.** It is a fixed set of regular expressions and is bypassed by equivalent commands (for example `git push -f`, `su`, or a Python one-liner), by commands that touch files outside the project, and by anything not on the list.
-- **The allowlist only checks the start of a command.** A compound command such as `git status; other-command` passes an allowlist of `git`.
+- **The allowlist is not a full shell parser or sandbox.** It checks every unquoted command segment separated by `;`, `&&`, `||`, `|`, `&`, or newlines and blocks command substitution (`$(...)`, backticks), but an allowed interpreter (such as `python` or `bash`) can still execute arbitrary code.
 - **Skills are arbitrary Python** executed as a subprocess with the same privileges and environment variables as Mazu itself, including any API keys in the environment, and no isolation. In `mazu chat` they ask first; in `mazu run` they ask unless `--allow-shell` is passed. A skill written by the agent, or one you did not review, is equivalent to running arbitrary code.
 - **Checkpoints cannot undo external actions**, such as a push, a sent request, or anything outside the project directory and Mazu's own state.
 - **Memory is trusted.** Facts extracted automatically from a session are stored and later shown to the model as established context. Content the agent read (a file, a command's output) can end up in memory, and Mazu does not verify or label it. If you work with untrusted repositories, review `mazu memory list` and use `mazu memory forget` on anything wrong.

@@ -411,3 +411,30 @@ def test_check_curator_live_key_reports_a_non_auth_error_as_warn():
     with patch("mazu.curator.client.run_curator_turn", side_effect=MazuTransientError("network blip")):
         result = check_curator_live_key()
     assert result.status == "warn"
+
+
+def test_check_pending_restore_warns_and_apply_fixes_recovers_it(tmp_path: Path):
+    import json
+    from mazu.checkpoint.manager import CheckpointManager
+    from mazu.diagnostics import check_pending_restore
+
+    (tmp_path / ".gitignore").write_text(".mazu/\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("v1\n", encoding="utf-8")
+    cm = CheckpointManager(tmp_path)
+    cp1 = cm.snapshot([], "first")["id"]
+    (tmp_path / "a.py").write_text("v2\n", encoding="utf-8")
+    cm.snapshot([], "second")
+
+    # Simulate an interrupted restore marker left on disk.
+    marker = tmp_path / ".mazu" / "checkpoints" / ".restore_in_progress"
+    marker.write_text(json.dumps({"checkpoint_id": cp1}), encoding="utf-8")
+
+    warn = check_pending_restore(tmp_path)
+    assert warn.status == "warn"
+    assert cp1 in warn.message
+
+    fixed = apply_fixes(tmp_path)
+    assert any(cp1 in msg for msg in fixed)
+    assert not marker.exists()
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == "v1\n"
+    assert check_pending_restore(tmp_path).status == "ok"
