@@ -486,24 +486,25 @@ class CheckpointManager:
         business touching. This is the one property that makes fork() safe to use
         as a "try something different" operation instead of a destructive one.
         """
-        entry = self.branch_from(checkpoint_id, branch_name)
-        result = _git(self.root, ["checkout", branch_name])
-        if result.returncode != 0:
-            raise ValueError(result.stderr.strip() or f"Failed to check out branch {branch_name!r}")
+        with self.index.locked():
+            entry = self.branch_from(checkpoint_id, branch_name)
+            result = _git(self.root, ["checkout", branch_name])
+            if result.returncode != 0:
+                raise ValueError(result.stderr.strip() or f"Failed to check out branch {branch_name!r}")
 
-        checkpoint_dir = self.checkpoints_dir / entry["id"]
-        snapshot_db = checkpoint_dir / "memory.db"
-        if snapshot_db.exists():
-            _backup_sqlite(snapshot_db, self.memory_db_path)
+            checkpoint_dir = self.checkpoints_dir / entry["id"]
+            snapshot_db = checkpoint_dir / "memory.db"
+            if snapshot_db.exists():
+                _backup_sqlite(snapshot_db, self.memory_db_path)
 
-        if self.skills_dir.exists():
-            shutil.rmtree(self.skills_dir)
-        snapshot_skills = checkpoint_dir / "skills"
-        if snapshot_skills.exists():
-            shutil.copytree(snapshot_skills, self.skills_dir)
+            if self.skills_dir.exists():
+                shutil.rmtree(self.skills_dir)
+            snapshot_skills = checkpoint_dir / "skills"
+            if snapshot_skills.exists():
+                shutil.copytree(snapshot_skills, self.skills_dir)
 
-        messages = self.inspect_conversation(entry["id"])
-        return {"entry": entry, "messages": messages}
+            messages = self.inspect_conversation(entry["id"])
+            return {"entry": entry, "messages": messages}
 
     def show_entry(self, checkpoint_id: str | None = None) -> dict:
         """Full detail for one checkpoint: its index metadata plus how many messages
