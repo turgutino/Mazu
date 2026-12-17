@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -43,13 +44,68 @@ class CheckpointManager:
     redundant snapshot copies.
     """
 
-    def __init__(self, root: Path, retention: int = DEFAULT_RETENTION):
+    def __init__(self, root: Path, retention: int = DEFAULT_RETENTION, auto_recover: bool = True):
         self.root = root
         self.checkpoints_dir = root / ".mazu" / "checkpoints"
         self.index = CheckpointIndex(self.checkpoints_dir)
         self.memory_db_path = root / ".mazu" / "memory.db"
         self.skills_dir = root / ".mazu" / "skills"
         self.retention = retention
+        self._restore_marker_path = self.checkpoints_dir / ".restore_in_progress"
+        if auto_recover and self._restore_marker_path.exists():
+            self.recover_interrupted_restore()
+
+    def pending_restore(self) -> str | None:
+        """Returns the checkpoint id of an interrupted restore if a recovery marker
+        is present on disk, or None if no restore was interrupted (or the marker is
+        unreadable).
+        """
+        if not self._restore_marker_path.exists():
+            return None
+        try:
+            data = json.loads(self._restore_marker_path.read_text(encoding="utf-8"))
+            checkpoint_id = data.get("checkpoint_id")
+            return checkpoint_id if isinstance(checkpoint_id, str) and checkpoint_id else None
+        except (json.JSONDecodeError, OSError, AttributeError):
+            return None
+
+    def _write_restore_marker(self, checkpoint_id: str) -> None:
+        self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = self._restore_marker_path.with_suffix(".tmp")
+        tmp_path.write_text(
+            json.dumps(
+                {
+                    "checkpoint_id": checkpoint_id,
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, self._restore_marker_path)
+
+    def _clear_restore_marker(self) -> None:
+        try:
+            self._restore_marker_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def recover_interrupted_restore(self) -> dict | None:
+        """Detects a `.restore_in_progress` marker left behind by a previously
+        interrupted restore() and re-runs restore() to bring git, memory.db, skills,
+        and the checkpoint index back into a consistent state. Returns the restore
+        result dict if recovery ran, or None if there was nothing to recover (or if
+        the marker was stale/corrupt, in which case it is cleaned up).
+        """
+        if not self._restore_marker_path.exists():
+            return None
+        with self.index.locked():
+            if not self._restore_marker_path.exists():
+                return None
+            checkpoint_id = self.pending_restore()
+            if checkpoint_id is None or self.index.get(checkpoint_id) is None:
+                self._clear_restore_marker()
+                return None
+            return self.restore(checkpoint_id)
 
     def is_git_repo(self) -> bool:
         return (self.root / ".git").exists()
@@ -506,49 +562,56 @@ class CheckpointManager:
         return result
 
     def restore(self, checkpoint_id: str) -> dict:
-        entry = self.index.get(checkpoint_id)
-        if entry is None:
-            raise ValueError(f"No checkpoint found for id={checkpoint_id!r}")
+        with self.index.locked():
+            entry = self.index.get(checkpoint_id)
+            if entry is None:
+                raise ValueError(f"No checkpoint found for id={checkpoint_id!r}")
 
-        # Both checked explicitly rather than fire-and-forget: a failure here used to
-        # be silently swallowed, so a botched reset (e.g. git can't unlink a file
-        # something else has open) left the live tree in its PRE-rollback state while
-        # the rest of restore() carried on as if the rollback had succeeded --
-        # reporting success for a restore that changed nothing.
-        reset_result = _git(self.root, ["reset", "--hard", entry["git_commit"]])
-        if reset_result.returncode != 0:
-            raise RuntimeError(
-                f"git reset --hard failed while restoring checkpoint {checkpoint_id!r}: "
-                f"{reset_result.stderr.strip() or reset_result.stdout.strip()}"
+            # Record a recovery marker before mutating anything so that if restore()
+            # is interrupted at any step below, the next CheckpointManager startup
+            # detects the unfinished rollback and completes it automatically.
+            self._write_restore_marker(entry["id"])
+
+            # Both checked explicitly rather than fire-and-forget: a failure here used to
+            # be silently swallowed, so a botched reset (e.g. git can't unlink a file
+            # something else has open) left the live tree in its PRE-rollback state while
+            # the rest of restore() carried on as if the rollback had succeeded --
+            # reporting success for a restore that changed nothing.
+            reset_result = _git(self.root, ["reset", "--hard", entry["git_commit"]])
+            if reset_result.returncode != 0:
+                raise RuntimeError(
+                    f"git reset --hard failed while restoring checkpoint {checkpoint_id!r}: "
+                    f"{reset_result.stderr.strip() or reset_result.stdout.strip()}"
+                )
+            # Removes untracked files created after this checkpoint. Respects .gitignore
+            # by default, so .mazu/ (which ensure_git_repo() always gitignores) is untouched.
+            clean_result = _git(self.root, ["clean", "-fd"])
+            if clean_result.returncode != 0:
+                raise RuntimeError(
+                    f"git clean -fd failed while restoring checkpoint {checkpoint_id!r}: "
+                    f"{clean_result.stderr.strip() or clean_result.stdout.strip()}"
+                )
+
+            checkpoint_dir = self.checkpoints_dir / entry["id"]
+            snapshot_db = checkpoint_dir / "memory.db"
+            if snapshot_db.exists():
+                _backup_sqlite(snapshot_db, self.memory_db_path)
+
+            # Skills live in .mazu/, which is gitignored, so `git clean -fd` above never
+            # touches them — they need their own restore, mirroring the memory.db handling.
+            if self.skills_dir.exists():
+                shutil.rmtree(self.skills_dir)
+            snapshot_skills = checkpoint_dir / "skills"
+            if snapshot_skills.exists():
+                shutil.copytree(snapshot_skills, self.skills_dir)
+
+            conversation_path = checkpoint_dir / "conversation.json"
+            messages = (
+                json.loads(conversation_path.read_text(encoding="utf-8"))
+                if conversation_path.exists()
+                else []
             )
-        # Removes untracked files created after this checkpoint. Respects .gitignore
-        # by default, so .mazu/ (which ensure_git_repo() always gitignores) is untouched.
-        clean_result = _git(self.root, ["clean", "-fd"])
-        if clean_result.returncode != 0:
-            raise RuntimeError(
-                f"git clean -fd failed while restoring checkpoint {checkpoint_id!r}: "
-                f"{clean_result.stderr.strip() or clean_result.stdout.strip()}"
-            )
 
-        checkpoint_dir = self.checkpoints_dir / entry["id"]
-        snapshot_db = checkpoint_dir / "memory.db"
-        if snapshot_db.exists():
-            _backup_sqlite(snapshot_db, self.memory_db_path)
-
-        # Skills live in .mazu/, which is gitignored, so `git clean -fd` above never
-        # touches them — they need their own restore, mirroring the memory.db handling.
-        if self.skills_dir.exists():
-            shutil.rmtree(self.skills_dir)
-        snapshot_skills = checkpoint_dir / "skills"
-        if snapshot_skills.exists():
-            shutil.copytree(snapshot_skills, self.skills_dir)
-
-        conversation_path = checkpoint_dir / "conversation.json"
-        messages = (
-            json.loads(conversation_path.read_text(encoding="utf-8"))
-            if conversation_path.exists()
-            else []
-        )
-
-        self.index.truncate_after(entry["id"])
-        return {"entry": entry, "messages": messages}
+            self.index.truncate_after(entry["id"])
+            self._clear_restore_marker()
+            return {"entry": entry, "messages": messages}

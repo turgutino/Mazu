@@ -124,3 +124,53 @@ def test_interrupted_restore_is_recoverable_by_running_it_again(tmp_path, step_n
 
     assert _observe(p) == ("A", ["m1"], ["s1"])
     assert [e["id"] for e in manager.list_checkpoints()] == [cp1]
+    assert manager.pending_restore() is None
+
+
+@pytest.mark.parametrize("step_number", range(1, len(STEPS) + 1), ids=STEPS)
+def test_interrupted_restore_auto_recovers_on_next_start(tmp_path, step_number):
+    p, manager, cp1 = _state_a_then_b(tmp_path)
+
+    _restore_interrupted_before(manager, cp1, step_number)
+    assert manager.pending_restore() == cp1
+
+    # Simulate next startup: constructing a fresh CheckpointManager detects
+    # the .restore_in_progress marker and finishes the rollback automatically.
+    next_start_manager = CheckpointManager(p)
+
+    assert next_start_manager.pending_restore() is None
+    assert _observe(p) == ("A", ["m1"], ["s1"])
+    assert [e["id"] for e in next_start_manager.list_checkpoints()] == [cp1]
+
+
+def test_auto_recover_false_exposes_pending_restore_without_mutating(tmp_path):
+    p, manager, cp1 = _state_a_then_b(tmp_path)
+
+    _restore_interrupted_before(manager, cp1, step_number=3)  # mixed: git A, memory/skills B
+    inspector = CheckpointManager(p, auto_recover=False)
+
+    assert inspector.pending_restore() == cp1
+    assert _observe(p) == ("A", ["m1", "m2"], ["s1", "s2"])
+
+    recovered = inspector.recover_interrupted_restore()
+    assert recovered is not None
+    assert recovered["entry"]["id"] == cp1
+    assert inspector.pending_restore() is None
+    assert _observe(p) == ("A", ["m1"], ["s1"])
+
+
+def test_stale_or_corrupt_restore_marker_is_cleaned_up_safely(tmp_path):
+    p, manager, cp1 = _state_a_then_b(tmp_path)
+    marker = p / ".mazu" / "checkpoints" / ".restore_in_progress"
+
+    marker.write_text("{not valid json", encoding="utf-8")
+    fresh = CheckpointManager(p)
+    assert not marker.exists()
+    assert fresh.pending_restore() is None
+    assert _observe(p) == ("B", ["m1", "m2"], ["s1", "s2"])
+
+    marker.write_text(json.dumps({"checkpoint_id": "cp_999999"}), encoding="utf-8")
+    fresh2 = CheckpointManager(p)
+    assert not marker.exists()
+    assert fresh2.pending_restore() is None
+    assert _observe(p) == ("B", ["m1", "m2"], ["s1", "s2"])
