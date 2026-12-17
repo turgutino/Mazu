@@ -19,12 +19,75 @@ _SHELL_LABEL = "Windows cmd.exe" if platform.system() == "Windows" else "a POSIX
 # readable reason so a block message can say *why*, not just "denylist matched" --
 # a model (and a user reading the transcript) can act on "elevates privileges via
 # sudo" in a way it can't act on an opaque regex match.
+# Broad locations a recursive delete must never target: the project itself (`.`/`*`),
+# its parent (`..`), the user's home directory, a filesystem root, or a drive root.
+# Deleting an ordinary subpath (`rm -rf build`, `rd /s /q temp`) is still allowed --
+# this is a light backstop against wiping the whole project or machine, not a sandbox.
+_BROAD_DELETE_TARGET = (
+    r"""["']?(?:\.{1,2}(?:[/\\]\*?)?|\.?[/\\]?\*|~[/\\]?\*?|\$HOME(?:[/\\]\*?)?|"""
+    r"""\$\{HOME\}(?:[/\\]\*?)?|%USERPROFILE%(?:\\\*?)?|%HOMEPATH%|"""
+    r"""[a-zA-Z]:(?:[\\/]\*?)?|/(?:\*)?)["']?"""
+)
+
 SHELL_DENYLIST: list[tuple[re.Pattern, str]] = [
     (re.compile(r"rm\s+-rf\s+/(\s|$)", re.IGNORECASE), "recursively deletes the filesystem root"),
     (re.compile(r"git\s+push\b.*--force", re.IGNORECASE), "force-pushes, which can overwrite others' history"),
     (re.compile(r"\.ssh(/|\\)", re.IGNORECASE), "touches your SSH credentials directory"),
     (re.compile(r"\bsudo\b", re.IGNORECASE), "elevates privileges via sudo"),
     (re.compile(r"\bformat\s+[a-z]:", re.IGNORECASE), "formats a drive"),
+    # Recursive deletes aimed at the whole project, its parent, home, or a drive root.
+    (
+        re.compile(
+            r"\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)\b(?:\s+-[a-zA-Z]+)*\s+"
+            + _BROAD_DELETE_TARGET
+            + r"(?=\s|$|[;&|])",
+            re.IGNORECASE,
+        ),
+        "recursively deletes the project root, its parent, your home directory, or a drive root",
+    ),
+    (
+        re.compile(
+            r"\b(?:rd|rmdir|del|erase)\s+(?=[^\n;&|]*/s\b)[^\n;&|]*\s+"
+            + _BROAD_DELETE_TARGET
+            + r"(?=\s|$|[;&|])",
+            re.IGNORECASE,
+        ),
+        "recursively deletes the project root, its parent, your home directory, or a drive root",
+    ),
+    (
+        re.compile(
+            r"\b(?:remove-item|ri)\b[^\n;&|]*-r(?:ecurse)?\b[^\n;&|]*\s+"
+            + _BROAD_DELETE_TARGET
+            + r"(?=\s|$|[;&|])",
+            re.IGNORECASE,
+        ),
+        "recursively deletes the project root, its parent, your home directory, or a drive root",
+    ),
+    (
+        re.compile(
+            r"\b(?:remove-item|ri)\b[^\n;&|]*\s+"
+            + _BROAD_DELETE_TARGET
+            + r"[^\n;&|]*-r(?:ecurse)?\b",
+            re.IGNORECASE,
+        ),
+        "recursively deletes the project root, its parent, your home directory, or a drive root",
+    ),
+    # Deleting a system directory (Windows, Program Files, /etc, /usr, ...).
+    (
+        re.compile(
+            r"\b(?:rm|rd|rmdir|del|erase|remove-item|ri)\b[^\n;&|]*(?:"
+            r"[a-zA-Z]:[\\/](?:windows|program files|system32)\b|"
+            r"/(?:etc|usr|bin|sbin|boot|var|dev|system|library)\b|"
+            r"%windir%|%systemroot%)",
+            re.IGNORECASE,
+        ),
+        "deletes files in a system directory",
+    ),
+    # `git clean` with --force deletes untracked files irreversibly.
+    (
+        re.compile(r"\bgit\s+clean\b[^\n;&|]*(?:--force\b|-[a-zA-Z]*f)", re.IGNORECASE),
+        "deletes untracked files with git clean --force",
+    ),
 ]
 
 

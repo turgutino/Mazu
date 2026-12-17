@@ -49,6 +49,87 @@ def test_denylist_reason_matches_format_drive():
 
 
 # ---------------------------------------------------------------------------
+# Broad / recursive deletion backstop (simple safety net, not a sandbox):
+# wiping the project itself, its parent, home, a drive root, or a system
+# directory must be blocked, while ordinary subpath cleanup still works.
+# ---------------------------------------------------------------------------
+
+
+def test_denylist_blocks_recursive_delete_of_broad_targets():
+    for command in [
+        "rm -rf .",
+        "rm -rf ./",
+        "rm -rf *",
+        "rm -rf ..",
+        "rm -rf ~",
+        "rm -rf ~/",
+        'rm -rf "$HOME"',
+        "rm -rf C:\\",
+        "rm -rf D:/",
+        "rm -r -f .",
+        "rm -fr .",
+        "rm --recursive .",
+    ]:
+        assert denylist_reason(command) is not None, command
+
+
+def test_denylist_blocks_cmd_recursive_delete_of_broad_targets():
+    for command in [
+        "rd /s /q .",
+        "rd /q /s .",
+        "rd /s/q .",
+        "rmdir /s /q ..",
+        "del /s /q *",
+        "del /q /s C:\\",
+        r"rmdir /s /q %USERPROFILE%",
+    ]:
+        assert denylist_reason(command) is not None, command
+
+
+def test_denylist_blocks_powershell_recursive_delete_of_broad_targets():
+    for command in [
+        "Remove-Item -Recurse -Force .",
+        "Remove-Item -Recurse -Force C:\\",
+        "Remove-Item . -Recurse -Force",
+        "ri -r -fo ~",
+    ]:
+        assert denylist_reason(command) is not None, command
+
+
+def test_denylist_blocks_deleting_system_directories():
+    for command in [
+        "del /f /s /q C:\\Windows\\System32",
+        "rm -rf /etc",
+        "rm -rf /usr/",
+        "rd /s /q %SystemRoot%",
+    ]:
+        assert denylist_reason(command) is not None, command
+
+
+def test_denylist_blocks_forced_git_clean():
+    for command in ["git clean -fdx", "git clean -fd", "git clean --force", "git clean -x -f"]:
+        assert denylist_reason(command) is not None, command
+
+
+def test_denylist_allows_ordinary_subpath_deletes():
+    for command in [
+        "rm -rf build",
+        "rm -rf node_modules dist",
+        "rm somefile.txt",
+        "rm -rf .\\build",
+        "rd /s /q build",
+        "rmdir /s /q temp",
+        "del /s /q .\\tmp",
+        "del somefile.txt",
+        "Remove-Item -Recurse -Force .\\build",
+        "git clean -n",
+        "git clean -nd",
+        "echo hello",
+    ]:
+        assert denylist_reason(command) is None, command
+
+
+# ---------------------------------------------------------------------------
 # is_allowed_by_shell_allowlist
 # ---------------------------------------------------------------------------
 
