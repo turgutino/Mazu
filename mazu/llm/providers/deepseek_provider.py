@@ -2,6 +2,11 @@ from mazu.llm.providers.openai_compatible import OpenAICompatibleProvider
 
 
 class DeepSeekProvider(OpenAICompatibleProvider):
+    # DeepSeek's chat-completions API officially supports `reasoning_effort`
+    # ("none", "low", "high", "max"; "medium" maps to "high" upstream) to
+    # control Thinking Mode depth.
+    supports_reasoning_effort = True
+
     def __init__(self):
         super().__init__(
             base_url="https://api.deepseek.com",

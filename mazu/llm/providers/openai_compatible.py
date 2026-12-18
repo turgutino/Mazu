@@ -52,6 +52,7 @@ def _to_openai_messages(system: str, messages: list[dict]) -> list[dict]:
 
         if role == "assistant":
             text_parts = [b["text"] for b in content if b.get("type") == "text"]
+            reasoning_parts = [b["text"] for b in content if b.get("type") == "reasoning" and b.get("text")]
             tool_calls = [
                 {
                     "id": b["id"],
@@ -64,6 +65,10 @@ def _to_openai_messages(system: str, messages: list[dict]) -> list[dict]:
             entry: dict = {"role": "assistant", "content": "\n".join(text_parts) or None}
             if tool_calls:
                 entry["tool_calls"] = tool_calls
+                if reasoning_parts:
+                    # DeepSeek thinking mode requires `reasoning_content` to be echoed
+                    # back on assistant tool_calls turns within the same user turn.
+                    entry["reasoning_content"] = "\n".join(reasoning_parts)
             openai_messages.append(entry)
         else:
             # user turn: may contain tool_result blocks (each becomes its own
@@ -181,12 +186,9 @@ class OpenAICompatibleProvider(Provider):
         return self._get_or_create_client(factory)
 
     def _effort_kwargs(self, effort: str | None) -> dict:
-        """Only OpenAIProvider overrides `supports_reasoning_effort` to True --
-        DeepSeek's and a local server's chat-completions endpoints have no such
-        parameter, so `effort` is silently dropped for them rather than sent
-        upstream (where an OpenAI-compatible server might reject an unrecognized
-        field, or a lenient one would just ignore it -- not worth relying on
-        either behavior when simply not sending it is unambiguous).
+        """OpenAIProvider and DeepSeekProvider override `supports_reasoning_effort`
+        to True; LocalProvider keeps it False so local OpenAI-compatible servers
+        aren't sent an unrecognized `reasoning_effort` field.
         """
         if effort and self.supports_reasoning_effort:
             return {"reasoning_effort": effort}
@@ -217,6 +219,9 @@ class OpenAICompatibleProvider(Provider):
         choice = response.choices[0]
 
         content_blocks = []
+        reasoning_text = getattr(choice.message, "reasoning_content", None)
+        if isinstance(reasoning_text, str) and reasoning_text:
+            content_blocks.append({"type": "reasoning", "text": reasoning_text})
         if choice.message.content:
             content_blocks.append({"type": "text", "text": choice.message.content})
         for tool_call in choice.message.tool_calls or []:
@@ -246,6 +251,7 @@ class OpenAICompatibleProvider(Provider):
         import openai
 
         text_parts: list[str] = []
+        reasoning_parts: list[str] = []
         # Tool-call arguments arrive as fragmented JSON string deltas, keyed by their
         # position in the response (`index`), not by id -- the id/name may only appear
         # on the first delta for that index, with further deltas carrying just an
@@ -267,6 +273,9 @@ class OpenAICompatibleProvider(Provider):
                 if not chunk.choices:
                     continue  # the final usage-only chunk has an empty choices list
                 delta = chunk.choices[0].delta
+                delta_reasoning = getattr(delta, "reasoning_content", None)
+                if isinstance(delta_reasoning, str) and delta_reasoning:
+                    reasoning_parts.append(delta_reasoning)
                 if delta.content:
                     text_parts.append(delta.content)
                     on_delta(delta.content)
@@ -284,6 +293,9 @@ class OpenAICompatibleProvider(Provider):
             raise classify_sdk_error(openai, e) from e
 
         content_blocks = []
+        reasoning_text = "".join(reasoning_parts)
+        if reasoning_text:
+            content_blocks.append({"type": "reasoning", "text": reasoning_text})
         text = "".join(text_parts)
         if text:
             content_blocks.append({"type": "text", "text": text})

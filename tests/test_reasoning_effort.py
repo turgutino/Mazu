@@ -23,16 +23,14 @@ from mazu.llm.providers.openai_provider import OpenAIProvider
 # ---------------------------------------------------------------------------
 
 
-def test_anthropic_and_openai_and_gemini_support_effort():
+def test_anthropic_openai_gemini_and_deepseek_support_effort():
     assert AnthropicProvider.supports_reasoning_effort is True
     assert OpenAIProvider.supports_reasoning_effort is True
     assert GeminiProvider.supports_reasoning_effort is True
+    assert DeepSeekProvider.supports_reasoning_effort is True
 
 
-def test_deepseek_and_local_do_not_support_effort():
-    # Neither DeepSeek's nor a local OpenAI-compatible server's API has an
-    # equivalent parameter -- inherited default from OpenAICompatibleProvider.
-    assert DeepSeekProvider.supports_reasoning_effort is False
+def test_local_does_not_support_effort():
     assert LocalProvider.supports_reasoning_effort is False
 
 
@@ -60,7 +58,7 @@ def test_openai_non_reasoning_models_report_unsupported():
 def test_providers_without_an_override_fall_back_to_the_class_level_flag():
     assert AnthropicProvider().supports_reasoning_effort_for("claude-sonnet-5") is True
     assert GeminiProvider().supports_reasoning_effort_for("gemini-2.0-flash") is True
-    assert DeepSeekProvider().supports_reasoning_effort_for("deepseek-chat") is False
+    assert DeepSeekProvider().supports_reasoning_effort_for("deepseek-chat") is True
     assert LocalProvider().supports_reasoning_effort_for("any-model") is False
 
 
@@ -170,10 +168,7 @@ def test_openai_run_turn_omits_reasoning_effort_when_unset(monkeypatch):
     assert "reasoning_effort" not in kwargs
 
 
-def test_deepseek_run_turn_never_sends_reasoning_effort(monkeypatch):
-    # The core reason DeepSeek needs its own test, not just a supports-flag
-    # assertion: proves an effort value is silently dropped in the actual
-    # request, not merely that the class attribute says it should be.
+def test_deepseek_run_turn_sends_reasoning_effort(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-fake")
     provider = DeepSeekProvider()
     fake_client = MagicMock()
@@ -183,7 +178,39 @@ def test_deepseek_run_turn_never_sends_reasoning_effort(monkeypatch):
     provider.run_turn([{"role": "user", "content": "hi"}], "sys", [], "deepseek-chat", effort="high")
 
     _, kwargs = fake_client.chat.completions.create.call_args
+    assert kwargs["reasoning_effort"] == "high"
+
+
+def test_local_run_turn_never_sends_reasoning_effort():
+    provider = LocalProvider()
+    fake_client = MagicMock()
+    fake_client.chat.completions.create.return_value = _openai_response()
+    provider._client = fake_client
+
+    provider.run_turn([{"role": "user", "content": "hi"}], "sys", [], "llama3", effort="high")
+
+    _, kwargs = fake_client.chat.completions.create.call_args
     assert "reasoning_effort" not in kwargs
+
+
+def test_openai_compatible_preserves_reasoning_content_on_tool_calls():
+    from mazu.llm.providers.openai_compatible import _to_openai_messages
+
+    msgs = [
+        {"role": "user", "content": "check file"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "reasoning", "text": "Let me inspect app.py first."},
+                {"type": "tool_use", "id": "tc_1", "name": "read_file", "input": {"path": "app.py"}},
+            ],
+        },
+    ]
+    translated = _to_openai_messages("sys", msgs)
+    assistant_msg = translated[2]
+    assert assistant_msg["role"] == "assistant"
+    assert assistant_msg["reasoning_content"] == "Let me inspect app.py first."
+    assert assistant_msg["tool_calls"][0]["id"] == "tc_1"
 
 
 # ---------------------------------------------------------------------------
