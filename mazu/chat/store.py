@@ -142,5 +142,35 @@ class ChatStore:
         self.conn.commit()
         return cur.rowcount > 0
 
+    def rename_session(self, session_id: str, title: str) -> str | None:
+        """Update a session's display title. Returns the normalized title, or
+        None if the session does not exist.
+        """
+        clean = " ".join(title.split()).strip()[:TITLE_MAX_CHARS]
+        cur = self.conn.execute(
+            "UPDATE chat_sessions SET title = ? WHERE session_id = ?",
+            (clean, session_id),
+        )
+        self.conn.commit()
+        return clean if cur.rowcount > 0 else None
+
+    def search_sessions(self, query: str, limit: int = 50) -> list[sqlite3.Row]:
+        """Case-insensitive substring search across session titles and message
+        contents within this project's chat_history.db.
+        """
+        pattern = f"%{query.strip()}%"
+        return self.conn.execute(
+            "SELECT s.session_id, s.started_at, s.updated_at, s.model, s.title, "
+            "(SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.session_id) AS message_count "
+            "FROM chat_sessions s "
+            "WHERE LOWER(COALESCE(s.title, '')) LIKE LOWER(?) "
+            "   OR EXISTS ("
+            "       SELECT 1 FROM chat_messages m "
+            "       WHERE m.session_id = s.session_id AND LOWER(m.content) LIKE LOWER(?)"
+            "   ) "
+            "ORDER BY s.updated_at DESC LIMIT ?",
+            (pattern, pattern, limit),
+        ).fetchall()
+
     def close(self) -> None:
         self.conn.close()
