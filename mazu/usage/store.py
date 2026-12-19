@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from mazu.checkpoint.lock import ReentrantFileLock
@@ -134,8 +134,13 @@ class UsageStore:
         conditions = []
         params: list = []
         if since_days is not None:
-            conditions.append("created_at >= datetime('now', ?)")
-            params.append(f"-{since_days} days")
+            # Compare against a UTC ISO-8601 string with the same 'T' separator
+            # as _now() (SQLite's datetime('now', ...) uses a space separator,
+            # and since ASCII 'T' > ' ', any earlier timestamp on the cutoff
+            # date wrongly evaluated as >= the cutoff).
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
+            conditions.append("created_at >= ?")
+            params.append(cutoff)
         if session_id is not None:
             conditions.append("session_id = ?")
             params.append(session_id)
@@ -167,6 +172,12 @@ class UsageStore:
             "total_cache_read_tokens": sum(r["cache_read_tokens"] or 0 for r in by_model),
             "total_cache_write_tokens": sum(r["cache_write_tokens"] or 0 for r in by_model),
         }
+
+    def clear(self) -> int:
+        """Deletes all rows from usage_log and returns the number of rows removed."""
+        deleted = self.conn.execute("DELETE FROM usage_log").rowcount
+        self.conn.commit()
+        return deleted
 
     def close(self) -> None:
         self.conn.close()

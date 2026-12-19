@@ -55,3 +55,66 @@ def test_estimate_cost_unknown_model_returns_none_even_with_cache_tokens():
         )
         is None
     )
+
+
+def test_deepseek_v4_peak_and_offpeak_pricing_and_cache_hits():
+    from datetime import datetime, timezone
+
+    # Wednesday 02:00 UTC -> Peak
+    peak = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
+    # Wednesday 14:00 UTC -> Off-Peak (50% off)
+    offpeak = datetime(2026, 12, 16, 14, 0, tzinfo=timezone.utc)
+    # Saturday 02:00 UTC -> Weekend = Off-Peak (50% off)
+    weekend = datetime(2026, 12, 19, 2, 0, tzinfo=timezone.utc)
+
+    # deepseek-flash: Peak ($0.30 miss, $0.006 hit, $1.20 out)
+    assert estimate_cost(
+        "deepseek:deepseek-flash", 1_000_000, 1_000_000, cache_read_tokens=1_000_000, now=peak
+    ) == pytest.approx(0.30 + 1.20 + 0.006)
+    # Off-peak is exactly 50%
+    assert estimate_cost(
+        "deepseek:deepseek-flash", 1_000_000, 1_000_000, cache_read_tokens=1_000_000, now=offpeak
+    ) == pytest.approx(0.15 + 0.60 + 0.003)
+    assert estimate_cost(
+        "deepseek:deepseek-flash", 1_000_000, 1_000_000, cache_read_tokens=1_000_000, now=weekend
+    ) == pytest.approx(0.15 + 0.60 + 0.003)
+
+    # deepseek-v4-pro: Peak ($1.32 miss, $0.044 hit, $3.96 out)
+    assert estimate_cost(
+        "deepseek:deepseek-v4-pro", 1_000_000, 1_000_000, cache_read_tokens=1_000_000, now=peak
+    ) == pytest.approx(1.32 + 3.96 + 0.044)
+    assert estimate_cost(
+        "deepseek:deepseek-v4-pro", 1_000_000, 1_000_000, cache_read_tokens=1_000_000, now=offpeak
+    ) == pytest.approx(0.66 + 1.98 + 0.022)
+
+
+def test_deepseek_provider_get_balance_calls_user_balance_url(monkeypatch):
+    import io
+    import json
+    import urllib.request
+    from mazu.llm.providers.deepseek_provider import DeepSeekProvider
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-key")
+    captured = {}
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _fake_urlopen(req, timeout=10.0):
+        captured["url"] = req.full_url
+        captured["auth"] = req.get_header("Authorization")
+        payload = json.dumps({
+            "is_available": True,
+            "balance_infos": [{"currency": "CNY", "total_balance": "50.00"}],
+        }).encode("utf-8")
+        return _FakeResp(payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    data = DeepSeekProvider().get_balance()
+    assert captured["url"] == "https://api.deepseek.com/user/balance"
+    assert captured["auth"] == "Bearer sk-test-key"
+    assert data["balance_infos"][0]["currency"] == "CNY"

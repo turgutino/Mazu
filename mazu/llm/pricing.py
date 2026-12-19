@@ -6,7 +6,13 @@ million tokens. A model not listed here simply can't have its cost estimated;
 `--max-cost` is then ignored with a one-time warning rather than blocking the run.
 """
 
+from datetime import datetime, timezone
+
 # (input $/1M tokens, output $/1M tokens)
+# For DeepSeek V4 models (`deepseek-flash`, `deepseek-v4-pro`), the values below are
+# the official Peak rates (Mon-Fri 01:00-04:00 & 06:00-10:00 UTC); Off-Peak hours
+# are automatically billed at 50% (see `is_deepseek_peak_utc` and
+# `DEEPSEEK_CACHE_HIT_PER_MILLION`).
 PRICING_PER_MILLION_TOKENS: dict[str, tuple[float, float]] = {
     "anthropic:claude-opus-4-8": (15.0, 75.0),
     "anthropic:claude-sonnet-5": (3.0, 15.0),
@@ -15,11 +21,30 @@ PRICING_PER_MILLION_TOKENS: dict[str, tuple[float, float]] = {
     "openai:gpt-5-mini": (0.25, 2.0),
     "deepseek:deepseek-chat": (0.27, 1.1),
     "deepseek:deepseek-reasoner": (0.55, 2.19),
+    "deepseek:deepseek-flash": (0.30, 1.20),
+    "deepseek:deepseek-v4-pro": (1.32, 3.96),
     # best-effort — verify against provider docs before relying on these for real budgeting
     "openai:gpt-4o": (2.50, 10.0),
     "openai:gpt-4o-mini": (0.15, 0.60),
     "gemini:gemini-2.0-flash": (0.10, 0.40),
 }
+
+# Official DeepSeek V4 Peak cache-hit input rates ($/1M tokens); Off-Peak is 50%.
+DEEPSEEK_CACHE_HIT_PER_MILLION: dict[str, float] = {
+    "deepseek:deepseek-flash": 0.006,
+    "deepseek:deepseek-v4-pro": 0.044,
+}
+
+
+def is_deepseek_peak_utc(now: datetime | None = None) -> bool:
+    """DeepSeek Peak hours: Monday-Friday, 01:00-04:00 and 06:00-10:00 UTC
+    (excluding Chinese public holidays, which are not modeled offline).
+    Off-Peak hours are billed at 50% of Peak rates.
+    """
+    dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if dt.weekday() >= 5:  # Saturday=5, Sunday=6
+        return False
+    return (1 <= dt.hour < 4) or (6 <= dt.hour < 10)
 
 
 # Cached tokens are priced as a multiple of the model's own (uncached) input rate,
@@ -41,6 +66,8 @@ def estimate_cost(
     output_tokens: int,
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
+    *,
+    now: datetime | None = None,
 ) -> float | None:
     """Returns an approximate USD cost, or None if `model` has no pricing entry
     (unknown/newer model) — callers should treat None as "can't estimate", not zero.
@@ -54,6 +81,16 @@ def estimate_cost(
     if rates is None:
         return None
     input_rate, output_rate = rates
+    if model in DEEPSEEK_CACHE_HIT_PER_MILLION:
+        factor = 1.0 if is_deepseek_peak_utc(now) else 0.5
+        cache_hit_rate = DEEPSEEK_CACHE_HIT_PER_MILLION[model] * factor
+        cost = (
+            (input_tokens / 1_000_000) * (input_rate * factor)
+            + (output_tokens / 1_000_000) * (output_rate * factor)
+            + (cache_read_tokens / 1_000_000) * cache_hit_rate
+        )
+        return cost
+
     cost = (input_tokens / 1_000_000) * input_rate + (output_tokens / 1_000_000) * output_rate
     if cache_read_tokens:
         cost += (cache_read_tokens / 1_000_000) * input_rate * CACHE_READ_RATE_MULTIPLIER

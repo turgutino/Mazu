@@ -229,3 +229,39 @@ def test_summary_since_days_filters_old_rows(store: UsageStore):
     assert all_time["total_cost"] == pytest.approx(3.0)
     assert recent["total_calls"] == 1
     assert recent["total_cost"] == pytest.approx(2.0)
+
+
+def test_summary_since_days_excludes_row_25_hours_old_on_same_cutoff_date(store: UsageStore):
+    from datetime import datetime, timedelta, timezone
+
+    # Regression test: previously `created_at >= datetime('now', '-1 days')` compared
+    # ISO strings with 'T' against SQLite strings with ' ', where ASCII 'T' > ' ',
+    # causing a row 25 hours old (earlier on the cutoff date) to wrongly pass!
+    just_over_1_day = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+    within_1_day = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    store.conn.execute(
+        "INSERT INTO usage_log "
+        "(created_at, command, session_id, provider, model, input_tokens, output_tokens, estimated_cost_usd) "
+        "VALUES (?, 'chat', 's-old', 'deepseek', 'deepseek-flash', 1000, 100, 0.01)",
+        (just_over_1_day,),
+    )
+    store.conn.execute(
+        "INSERT INTO usage_log "
+        "(created_at, command, session_id, provider, model, input_tokens, output_tokens, estimated_cost_usd) "
+        "VALUES (?, 'chat', 's-new', 'deepseek', 'deepseek-flash', 500, 50, 0.02)",
+        (within_1_day,),
+    )
+    store.conn.commit()
+
+    last_1d = store.summary(since_days=1)
+    assert last_1d["total_calls"] == 1
+    assert last_1d["total_cost"] == pytest.approx(0.02)
+
+
+def test_clear_removes_all_usage_rows(store: UsageStore):
+    store.log("chat", "s1", "deepseek", "deepseek-flash", 100, 50, 0.01)
+    store.log("chat", "s2", "deepseek", "deepseek-flash", 200, 50, 0.02)
+    removed = store.clear()
+    assert removed == 2
+    assert store.summary()["total_calls"] == 0
+    assert store.summary()["total_cost"] == 0.0
