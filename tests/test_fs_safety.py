@@ -156,3 +156,89 @@ def test_dry_run_list_dir_and_glob_still_work_for_real(tmp_path):
     dry_tools = {t.name: t for t in make_fs_tools(tmp_path, dry_run=True)}
     assert "a.py" in dry_tools["list_dir"].handler({}).content
     assert "a.py" in dry_tools["glob_files"].handler({"pattern": "*.py"}).content
+
+
+# ---------------------------------------------------------------------------
+# read_file ranges/truncation, glob_files filtering, and search_files
+# ---------------------------------------------------------------------------
+
+
+def test_read_file_supports_line_range_and_truncates_large_files(tools, tmp_path):
+    big = "\n".join(f"line_{i}" for i in range(1, 501))
+    (tmp_path / "big.txt").write_text(big, encoding="utf-8")
+
+    # Default read caps at 400 lines with clear continuation hint
+    res_default = tools["read_file"].handler({"path": "big.txt"})
+    assert not res_default.is_error
+    assert "1\tline_1" in res_default.content
+    assert "400\tline_400" in res_default.content
+    assert "401\tline_401" not in res_default.content
+    assert "showing lines 1-400 of 500" in res_default.content
+
+    # Explicit range reads exact slice
+    res_slice = tools["read_file"].handler({"path": "big.txt", "start_line": 401, "end_line": 405})
+    assert not res_slice.is_error
+    assert "401\tline_401" in res_slice.content
+    assert "405\tline_405" in res_slice.content
+    assert "406\tline_406" not in res_slice.content
+
+    # Invalid range rejected cleanly
+    assert tools["read_file"].handler({"path": "big.txt", "start_line": 0}).is_error
+    assert tools["read_file"].handler({"path": "big.txt", "start_line": 10, "end_line": 5}).is_error
+    assert tools["read_file"].handler({"path": "big.txt", "start_line": 999}).is_error
+
+
+def test_glob_files_skips_ignored_dirs_and_truncates(tools, tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".venv" / "lib").mkdir(parents=True)
+    (tmp_path / ".venv" / "lib" / "pkg.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "node_modules" / "dep").mkdir(parents=True)
+    (tmp_path / "node_modules" / "dep" / "index.py").write_text("z = 3\n", encoding="utf-8")
+
+    res = tools["glob_files"].handler({"pattern": "**/*.py"})
+    assert not res.is_error
+    assert "app.py" in res.content
+    assert "pkg.py" not in res.content
+    assert "node_modules" not in res.content
+
+    # Truncation with max_results
+    for i in range(5):
+        (tmp_path / "src" / f"extra_{i}.py").write_text("pass\n", encoding="utf-8")
+    res_cap = tools["glob_files"].handler({"pattern": "src/*.py", "max_results": 2})
+    assert not res_cap.is_error
+    assert "truncated: showing first 2 of 6 matches" in res_cap.content
+
+
+def test_search_files_literal_regex_filters_and_safety(tools, tmp_path):
+    assert tools["search_files"].destructive is False
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "alpha.py").write_text("def ComputeTotal(x):\n    return x * 2\n", encoding="utf-8")
+    (tmp_path / "src" / "notes.md").write_text("computetotal is documented here\n", encoding="utf-8")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "hidden.py").write_text("def ComputeTotal(): pass\n", encoding="utf-8")
+    (tmp_path / "src" / "blob.bin").write_bytes(b"\x00\x01ComputeTotal\x00")
+
+    # Case-insensitive literal search skips .venv and binary files
+    res = tools["search_files"].handler({"query": "computetotal"})
+    assert not res.is_error
+    assert "alpha.py:1:" in res.content
+    assert "notes.md:1:" in res.content
+    assert "hidden.py" not in res.content
+    assert "blob.bin" not in res.content
+
+    # file_pattern + case_sensitive
+    res_py = tools["search_files"].handler(
+        {"query": "ComputeTotal", "file_pattern": "*.py", "case_sensitive": True}
+    )
+    assert "alpha.py:1:" in res_py.content
+    assert "notes.md" not in res_py.content
+
+    # Regex search & invalid regex error
+    res_rx = tools["search_files"].handler({"query": r"return\s+x\s*\*\s*\d+", "is_regex": True})
+    assert not res_rx.is_error
+    assert "alpha.py:2:" in res_rx.content
+    assert tools["search_files"].handler({"query": "[unclosed", "is_regex": True}).is_error
+
+    # Path traversal blocked
+    assert tools["search_files"].handler({"query": "root", "path": "../../etc"}).is_error

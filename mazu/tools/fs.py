@@ -1,8 +1,33 @@
+import fnmatch
 import os
+import re
 import tempfile
 from pathlib import Path
 
 from mazu.tools.base import Tool, ToolResult
+
+_IGNORED_DIRS = frozenset({
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+})
+
+DEFAULT_READ_MAX_LINES = 400
+DEFAULT_READ_MAX_CHARS = 32_000
+DEFAULT_GLOB_MAX_RESULTS = 200
+DEFAULT_SEARCH_MAX_RESULTS = 50
+_MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
+_MAX_SEARCH_LINE_CHARS = 240
 
 
 def _safe_path(root: Path, path: str) -> Path:
@@ -10,6 +35,15 @@ def _safe_path(root: Path, path: str) -> Path:
     if resolved != root and root not in resolved.parents:
         raise ValueError(f"path '{path}' escapes the project root")
     return resolved
+
+
+def _is_binary_sample(sample: bytes) -> bool:
+    return b"\x00" in sample
+
+
+def _pattern_mentions_dir(pattern: str, dirname: str) -> bool:
+    parts = [seg for seg in pattern.replace("\\", "/").split("/") if seg]
+    return dirname in parts
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -44,9 +78,51 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
             p = _safe_path(root, input["path"])
             if not p.exists():
                 return ToolResult(f"File not found: {input['path']}", is_error=True)
+            if p.is_dir():
+                return ToolResult(f"Path is a directory, not a file: {input['path']}", is_error=True)
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-            numbered = "\n".join(f"{i + 1}\t{line}" for i, line in enumerate(lines))
-            return ToolResult(numbered or "(empty file)")
+            total_lines = len(lines)
+            if total_lines == 0:
+                return ToolResult("(empty file)")
+
+            start_line = input.get("start_line")
+            end_line = input.get("end_line")
+            start = 1 if start_line is None else int(start_line)
+            if start < 1:
+                return ToolResult("start_line must be >= 1", is_error=True)
+            if start > total_lines:
+                return ToolResult(
+                    f"start_line {start} is past end of file ({total_lines} lines)", is_error=True
+                )
+            if end_line is None:
+                end = min(total_lines, start + DEFAULT_READ_MAX_LINES - 1)
+            else:
+                end = int(end_line)
+                if end < start:
+                    return ToolResult("end_line must be >= start_line", is_error=True)
+                end = min(total_lines, end, start + DEFAULT_READ_MAX_LINES - 1)
+
+            out_lines: list[str] = []
+            char_count = 0
+            last_shown = start - 1
+            hit_char_cap = False
+            for idx in range(start - 1, end):
+                formatted = f"{idx + 1}\t{lines[idx]}"
+                if out_lines and char_count + len(formatted) + 1 > DEFAULT_READ_MAX_CHARS:
+                    hit_char_cap = True
+                    break
+                out_lines.append(formatted)
+                char_count += len(formatted) + 1
+                last_shown = idx + 1
+
+            body = "\n".join(out_lines)
+            truncated = (start > 1) or (last_shown < total_lines) or hit_char_cap
+            if truncated and (last_shown < total_lines or hit_char_cap):
+                body += (
+                    f"\n[showing lines {start}-{last_shown} of {total_lines}; "
+                    "pass start_line and end_line to read more]"
+                )
+            return ToolResult(body)
         except Exception as e:
             return ToolResult(str(e), is_error=True)
 
@@ -96,28 +172,133 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
 
     def glob_files(input: dict) -> ToolResult:
         try:
+            pattern = input["pattern"]
+            limit = min(max(int(input.get("max_results", DEFAULT_GLOB_MAX_RESULTS)), 1), 500)
             # root.glob() matches by path string, not resolved target -- a symlink
             # inside the project pointing outside it would otherwise let a pattern
             # like "escape_link/*" return files outside the sandbox. Resolve each
             # match and apply the same boundary check _safe_path uses elsewhere.
             matches = []
-            for x in root.glob(input["pattern"]):
+            for x in root.glob(pattern):
                 resolved = x.resolve()
                 if resolved != root and root not in resolved.parents:
                     continue
-                matches.append(str(x.relative_to(root)))
+                rel = x.relative_to(root)
+                if any(
+                    part in _IGNORED_DIRS and not _pattern_mentions_dir(pattern, part)
+                    for part in rel.parts[:-1]
+                ):
+                    continue
+                matches.append(str(rel))
             matches.sort()
-            return ToolResult("\n".join(matches) if matches else "(no matches)")
+            if not matches:
+                return ToolResult("(no matches)")
+            if len(matches) > limit:
+                shown = "\n".join(matches[:limit])
+                return ToolResult(
+                    f"{shown}\n[truncated: showing first {limit} of {len(matches)} matches; "
+                    "narrow your pattern]"
+                )
+            return ToolResult("\n".join(matches))
+        except Exception as e:
+            return ToolResult(str(e), is_error=True)
+
+    def search_files(input: dict) -> ToolResult:
+        try:
+            query = input["query"]
+            if not isinstance(query, str) or not query:
+                return ToolResult("query must be a non-empty string", is_error=True)
+            base_path = input.get("path") or "."
+            target = _safe_path(root, base_path)
+            if not target.exists():
+                return ToolResult(f"Path not found: {base_path}", is_error=True)
+            file_pattern = input.get("file_pattern")
+            is_regex = bool(input.get("is_regex", False))
+            case_sensitive = bool(input.get("case_sensitive", False))
+            limit = min(max(int(input.get("max_results", DEFAULT_SEARCH_MAX_RESULTS)), 1), 200)
+
+            flags = 0 if case_sensitive else re.IGNORECASE
+            try:
+                regex = re.compile(query if is_regex else re.escape(query), flags)
+            except re.error as e:
+                return ToolResult(f"Invalid regex: {e}", is_error=True)
+
+            hits: list[str] = []
+            truncated = False
+
+            def _scan_file(fp: Path) -> None:
+                nonlocal truncated
+                if truncated:
+                    return
+                try:
+                    resolved = fp.resolve()
+                    if resolved != root and root not in resolved.parents:
+                        return
+                    if fp.stat().st_size > _MAX_SEARCH_FILE_BYTES:
+                        return
+                    with fp.open("rb") as f:
+                        sample = f.read(4096)
+                        if _is_binary_sample(sample):
+                            return
+                    rel_str = str(fp.relative_to(root))
+                    with fp.open("r", encoding="utf-8", errors="replace") as f:
+                        for line_no, line in enumerate(f, start=1):
+                            if regex.search(line):
+                                text = line.rstrip("\r\n")
+                                if len(text) > _MAX_SEARCH_LINE_CHARS:
+                                    text = text[:_MAX_SEARCH_LINE_CHARS] + "..."
+                                hits.append(f"{rel_str}:{line_no}: {text}")
+                                if len(hits) >= limit:
+                                    truncated = True
+                                    return
+                except OSError:
+                    return
+
+            if target.is_file():
+                _scan_file(target)
+            else:
+                explicit_parts = set(Path(base_path).parts)
+                for dirpath, dirnames, filenames in os.walk(target):
+                    dirnames[:] = sorted(
+                        d for d in dirnames
+                        if d not in _IGNORED_DIRS or d in explicit_parts
+                    )
+                    for fname in sorted(filenames):
+                        if file_pattern and not fnmatch.fnmatch(fname, file_pattern):
+                            continue
+                        _scan_file(Path(dirpath) / fname)
+                        if truncated:
+                            break
+                    if truncated:
+                        break
+
+            if not hits:
+                return ToolResult("(no matches)")
+            out = "\n".join(hits)
+            if truncated:
+                out += (
+                    f"\n[truncated: showing first {limit} matches; "
+                    "narrow path or file_pattern]"
+                )
+            return ToolResult(out)
         except Exception as e:
             return ToolResult(str(e), is_error=True)
 
     return [
         Tool(
             name="read_file",
-            description="Read a file's contents, returned with line numbers.",
+            description=(
+                "Read a file's contents with line numbers. For large files, pass "
+                "start_line and end_line (1-indexed, inclusive) to read specific ranges "
+                "without filling context."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "end_line": {"type": "integer", "minimum": 1},
+                },
                 "required": ["path"],
             },
             handler=read_file,
@@ -165,12 +346,39 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         ),
         Tool(
             name="glob_files",
-            description="Find files matching a glob pattern relative to the project root.",
+            description=(
+                "Find files matching a glob pattern relative to the project root "
+                "(automatically skips .git, .venv, node_modules, __pycache__)."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"pattern": {"type": "string"}},
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 500},
+                },
                 "required": ["pattern"],
             },
             handler=glob_files,
+        ),
+        Tool(
+            name="search_files",
+            description=(
+                "Search file contents for a literal string or regex across the project "
+                "(read-only, skips .git/.venv/node_modules and binary files). Prefer this "
+                "over run_shell grep or reading many files to locate symbols or strings."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "path": {"type": "string"},
+                    "file_pattern": {"type": "string"},
+                    "is_regex": {"type": "boolean"},
+                    "case_sensitive": {"type": "boolean"},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 200},
+                },
+                "required": ["query"],
+            },
+            handler=search_files,
         ),
     ]

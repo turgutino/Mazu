@@ -22,6 +22,8 @@ CONTEXT_WINDOW_TOKENS: dict[str, int] = {
     "openai:gpt-5-mini": 400_000,
     "deepseek:deepseek-chat": 128_000,
     "deepseek:deepseek-reasoner": 128_000,
+    "deepseek:deepseek-flash": 1_000_000,
+    "deepseek:deepseek-v4-pro": 1_000_000,
     "gemini:gemini-2.0-flash": 1_000_000,
 }
 

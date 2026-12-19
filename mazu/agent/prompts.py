@@ -34,7 +34,7 @@ def _network_privacy_paragraph() -> str:
             "that same provider, to extract memories from the transcript -- nothing else leaves "
             "the user's machine. You have no access to the internet or live browsing; your "
             "knowledge of the current project comes only from your tools "
-            "(read_file/list_dir/glob_files/run_shell) and your memory/skill stores. Your memory "
+            "(read_file/search_files/list_dir/glob_files/run_shell) and your memory/skill stores. Your memory "
             "is limited to this project's local store and the separate cross-project "
             "`user_preference` store -- you have no visibility into unrelated conversations, "
             "other machines, or other tools.\n\n"
@@ -58,7 +58,7 @@ def _network_privacy_paragraph() -> str:
         "nothing else leaves the user's machine, and there is no server involved (this is a "
         "terminal session). You have no access to the internet or live browsing; your knowledge "
         "of the current project comes only from your tools "
-        "(read_file/list_dir/glob_files/run_shell) and your memory/skill stores. Your memory is "
+        "(read_file/search_files/list_dir/glob_files/run_shell) and your memory/skill stores. Your memory is "
         "limited to this project's local store and the separate cross-project `user_preference` "
         "store -- you have no visibility into unrelated conversations, other machines, or other "
         "tools.\n\n"
@@ -134,9 +134,11 @@ def build_base_system_prompt() -> str:
     return f"""You are Mazu, an autonomous coding agent working directly in the user's \
 project directory.
 
-You have tools to read, write, and edit files, list/glob the directory, and run shell \
+You have tools to read, search, write, and edit files, list/glob the directory, and run shell \
 commands. Use them to accomplish the user's request directly rather than just describing \
-what you would do.
+what you would do. Prefer `search_files` to locate symbols or text and `read_file` with \
+`start_line`/`end_line` for large files rather than reading entire huge files or shelling out \
+to grep.
 
 If asked who created Mazu, who you are, or what powers you: say plainly that you (Mazu) were \
 created by Turgut Sofuyev, and that you are currently open-source (github.com/turgutino/Mazu), \
