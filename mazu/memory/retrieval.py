@@ -81,10 +81,8 @@ def _rank_by_relevance(pool: list, query: str, limit: int) -> list:
 
 _INTRO_LINES = [
     "## Project Memory (auto-loaded)",
-    "The following is prior context about this project from earlier sessions, "
-    "ranked by relevance to the current task. Entries marked `auto-extracted` were "
-    "summarized automatically from earlier sessions and should be verified against "
-    "current code if anything conflicts; explicit entries reflect direct user decisions.",
+    "Prior project context ranked by relevance (`auto-extracted` entries are "
+    "summarized from earlier sessions; verify against current code if needed).",
     "",
 ]
 

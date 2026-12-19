@@ -14,6 +14,7 @@ from mazu.memory.belief_log import BeliefShadowLogStore
 from mazu.memory.store import MemoryStore
 from mazu.runs.store import RunStore
 from mazu.skills.manager import SkillManager
+from mazu.tools.base import ToolLoopGuard, truncate_tool_output
 from mazu.tools.registry import ToolRegistry
 from mazu.tools.shell import denylist_reason, is_allowed_by_shell_allowlist
 from mazu.usage.store import UsageStore
@@ -171,6 +172,7 @@ def run_autonomous(
 
     step = 0
     consecutive_failures = 0
+    loop_guard = ToolLoopGuard()
     total_in = 0
     total_out = 0
     usage_cost_seen = (
@@ -345,7 +347,8 @@ def run_autonomous(
                     break
 
                 tool_results, round_failed = _execute_round(
-                    response, registry, allow_shell, action_log_store, session_id, shell_allowlist, dry_run
+                    response, registry, allow_shell, action_log_store, session_id, shell_allowlist, dry_run,
+                    loop_guard=loop_guard,
                 )
                 messages.append({"role": "user", "content": tool_results})
 
@@ -423,6 +426,7 @@ def _execute_round(
     session_id: str | None = None,
     shell_allowlist: list[str] | None = None,
     dry_run: bool = False,
+    loop_guard: ToolLoopGuard | None = None,
 ) -> tuple[list[dict], bool]:
     tool_results = []
     round_failed = False
@@ -508,15 +512,19 @@ def _execute_round(
         result = tool.handler(block["input"])
         if result.is_error:
             round_failed = True
+        safe_output = (
+            loop_guard.process_result(tool.name, block["input"], result.content, result.is_error)
+            if loop_guard is not None else truncate_tool_output(result.content)
+        )
         record_action(
             action_log_store, session_id, "run", tool.name, block["input"],
-            "error" if result.is_error else "ok", result.content,
+            "error" if result.is_error else "ok", safe_output,
         )
         tool_results.append(
             {
                 "type": "tool_result",
                 "tool_use_id": block["id"],
-                "content": result.content,
+                "content": safe_output,
                 "is_error": result.is_error,
             }
         )

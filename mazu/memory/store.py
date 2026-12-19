@@ -145,27 +145,27 @@ class MemoryStore:
             sql += " AND (title LIKE ? OR body LIKE ? OR tags LIKE ?)"
             like = f"%{query}%"
             params += [like, like, like]
-        sql += " ORDER BY pinned DESC, created_at DESC LIMIT ?"
+        sql += " ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ?"
         params.append(limit)
         return self.conn.execute(sql, params).fetchall()
 
     def recent_by_category(self, category: str, limit: int = 3) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM memories WHERE category = ? AND superseded_by IS NULL AND archived = 0 "
-            "ORDER BY created_at DESC LIMIT ?",
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
             (category, limit),
         ).fetchall()
 
     def pinned(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM memories WHERE pinned = 1 AND superseded_by IS NULL AND archived = 0 "
-            "ORDER BY created_at DESC"
+            "ORDER BY created_at DESC, id DESC"
         ).fetchall()
 
     def all_active(self, limit: int = 10000) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM memories WHERE superseded_by IS NULL AND archived = 0 "
-            "ORDER BY created_at DESC LIMIT ?",
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
             (limit,),
         ).fetchall()
 
@@ -173,7 +173,7 @@ class MemoryStore:
         """Rows retired via archive()/`mazu memory stale --auto`, most recently archived first.
         Superseded rows aren't included here -- they have their own audit trail via supersede()."""
         return self.conn.execute(
-            "SELECT * FROM memories WHERE archived = 1 ORDER BY updated_at DESC LIMIT ?",
+            "SELECT * FROM memories WHERE archived = 1 ORDER BY updated_at DESC, id DESC LIMIT ?",
             (limit,),
         ).fetchall()
 
@@ -256,10 +256,10 @@ class MemoryStore:
             )
         }
         oldest = self.conn.execute(
-            "SELECT * FROM memories WHERE superseded_by IS NULL AND archived = 0 ORDER BY created_at ASC LIMIT 1"
+            "SELECT * FROM memories WHERE superseded_by IS NULL AND archived = 0 ORDER BY created_at ASC, id ASC LIMIT 1"
         ).fetchone()
         newest = self.conn.execute(
-            "SELECT * FROM memories WHERE superseded_by IS NULL AND archived = 0 ORDER BY created_at DESC LIMIT 1"
+            "SELECT * FROM memories WHERE superseded_by IS NULL AND archived = 0 ORDER BY created_at DESC, id DESC LIMIT 1"
         ).fetchone()
         return {
             "total": total,
