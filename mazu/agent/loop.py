@@ -358,7 +358,8 @@ def _run_until_done(
             memory_store, session_id, model, usage_store=usage_store, belief_log=belief_log
         )
         new_messages, compacted = compact_if_needed(
-            messages, model, usage_store=usage_store, session_id=session_id, on_compacted=on_compacted
+            messages, model, usage_store=usage_store, session_id=session_id,
+            on_compacted=on_compacted, system_prompt=system_prompt,
         )
         if max_cost is not None and usage_store is not None:
             total_cost = usage_store.summary(session_id=session_id)["total_cost"]

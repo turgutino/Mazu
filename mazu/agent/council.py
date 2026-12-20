@@ -6,6 +6,7 @@ from mazu.agent.context import build_system_prompt
 from mazu.llm.client import _split_model, extract_cost_tokens, run_turn, summarize_usage
 from mazu.llm.errors import MazuAPIError
 from mazu.llm.pricing import estimate_cost
+from mazu.tools.base import truncate_tool_output
 from mazu.tools.registry import ToolRegistry
 from mazu.usage.store import UsageStore
 
@@ -13,7 +14,7 @@ from mazu.usage.store import UsageStore
 # several models against the same live project directory at once would let them clobber
 # each other's changes — this mode is for getting independent opinions, not independent
 # execution.
-READ_ONLY_TOOL_NAMES = {"read_file", "list_dir", "glob_files", "recall", "list_skills"}
+READ_ONLY_TOOL_NAMES = {"read_file", "search_files", "list_dir", "glob_files", "recall", "list_skills"}
 
 class _SharedCostTracker:
     """Thread-safe running total, shared across every council member's worker
@@ -166,19 +167,20 @@ def _ask_member(
                 )
                 continue
             result = tool.handler(block["input"])
+            safe_output = truncate_tool_output(result.content)
             action_records.append(
                 {
                     "tool_name": tool.name,
                     "tool_input": block["input"],
                     "outcome": "error" if result.is_error else "ok",
-                    "output_summary": result.content,
+                    "output_summary": safe_output,
                 }
             )
             tool_results.append(
                 {
                     "type": "tool_result",
                     "tool_use_id": block["id"],
-                    "content": result.content,
+                    "content": safe_output,
                     "is_error": result.is_error,
                 }
             )

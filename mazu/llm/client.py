@@ -1,4 +1,5 @@
 import os
+import time
 from typing import Callable
 
 from mazu.llm.providers.anthropic_provider import AnthropicProvider
@@ -6,7 +7,7 @@ from mazu.llm.providers.deepseek_provider import DeepSeekProvider
 from mazu.llm.providers.gemini_provider import GeminiProvider
 from mazu.llm.providers.local_provider import LocalProvider
 from mazu.llm.providers.openai_provider import OpenAIProvider
-from mazu.llm.retry import with_retry
+from mazu.llm.retry import RETRYABLE, with_retry
 from mazu.llm.types import AgentResponse
 
 _PROVIDERS = {
@@ -122,16 +123,35 @@ def run_turn_stream(
     model: str | None = None,
 ) -> AgentResponse:
     """Like run_turn(), but delivers text as it's generated via `on_delta` instead of
-    only once the full response is back. Deliberately NOT wrapped in with_retry(): by
-    the time a transient error can occur, on_delta may have already been called with
-    partial text that's already been printed to the user, so a silent retry would
-    re-invoke on_delta from scratch and print duplicate, visually broken output.
-    Letting the error propagate directly (same as any non-retried MazuAPIError) means
-    the caller's existing error handling shows one clean message instead.
+    only once the full response is back. Retries transient/rate-limit errors ONLY if
+    they happen BEFORE any delta has been emitted (e.g. initial HTTP 429/503/timeout);
+    once partial text has already been streamed to `on_delta`, any error propagates
+    immediately so we never print duplicate, visually broken output.
     """
     _, provider, model_name = _resolve_provider(model)
     effort = default_effort()
-    return provider.run_turn_stream(messages, system, tools, model_name, on_delta, effort=effort)
+    max_attempts = 3
+    base_delay = 1.0
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        emitted = False
+
+        def _tracked_delta(chunk: str) -> None:
+            nonlocal emitted
+            emitted = True
+            on_delta(chunk)
+
+        try:
+            return provider.run_turn_stream(
+                messages, system, tools, model_name, _tracked_delta, effort=effort
+            )
+        except RETRYABLE as e:
+            if emitted or attempt >= max_attempts - 1:
+                raise
+            last_exc = e
+            time.sleep(base_delay * (2**attempt))
+    assert last_exc is not None
+    raise last_exc
 
 
 def run_forced_tool(

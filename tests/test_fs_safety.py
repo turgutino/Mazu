@@ -242,3 +242,26 @@ def test_search_files_literal_regex_filters_and_safety(tools, tmp_path):
 
     # Path traversal blocked
     assert tools["search_files"].handler({"query": "root", "path": "../../etc"}).is_error
+
+
+def test_edit_file_reports_line_range_and_whitespace_mismatch_hint(tools, tmp_path):
+    (tmp_path / "demo.py").write_text("line1\n    def foo():\n        return 1\n", encoding="utf-8")
+
+    # Indentation mismatch gives nearest-line hint
+    miss = tools["edit_file"].handler({
+        "path": "demo.py",
+        "old_str": "def foo():\n    return 1",
+        "new_str": "def foo():\n    return 2",
+    })
+    assert miss.is_error
+    assert "old_str not found in file" in miss.content
+    assert "near line 2" in miss.content
+
+    # Exact match reports edited line range
+    hit = tools["edit_file"].handler({
+        "path": "demo.py",
+        "old_str": "    def foo():\n        return 1",
+        "new_str": "    def foo():\n        return 42",
+    })
+    assert not hit.is_error
+    assert "Edited demo.py (lines 2-3)" in hit.content

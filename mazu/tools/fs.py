@@ -144,19 +144,32 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
             old, new = input["old_str"], input["new_str"]
             count = text.count(old)
             if count == 0:
-                return ToolResult("old_str not found in file", is_error=True)
+                hint = ""
+                first_non_empty = next((ln.strip() for ln in old.splitlines() if ln.strip()), "")
+                if first_non_empty:
+                    for line_no, file_line in enumerate(text.splitlines(), start=1):
+                        if first_non_empty in file_line.strip():
+                            hint = (
+                                f" (nearest match for first line near line {line_no} — "
+                                "check indentation/whitespace or re-read with read_file)"
+                            )
+                            break
+                return ToolResult(f"old_str not found in file{hint}", is_error=True)
             if count > 1:
                 return ToolResult(
                     f"old_str matches {count} times; must be unique", is_error=True
                 )
+            idx = text.index(old)
+            start_line = text[:idx].count("\n") + 1
+            end_line = start_line + new.count("\n")
             # Even in dry-run mode, the file is still read and old_str's match count
             # validated above -- this is what makes the dry-run report trustworthy
             # (a plan that would fail for real fails here too, not just in the
             # eventual real run) rather than an unconditional "sure, would work."
             if dry_run:
                 return ToolResult(f"[dry-run] Would edit {input['path']} (replacing 1 occurrence)")
-            _atomic_write_text(p, text.replace(old, new))
-            return ToolResult(f"Edited {input['path']}")
+            _atomic_write_text(p, text.replace(old, new, 1))
+            return ToolResult(f"Edited {input['path']} (lines {start_line}-{end_line})")
         except Exception as e:
             return ToolResult(str(e), is_error=True)
 

@@ -293,3 +293,31 @@ def test_client_run_turn_stream_does_not_retry_on_transient_error(monkeypatch):
         client_module.run_turn_stream([], "sys", [], on_delta=lambda _: None)
 
     assert call_count["n"] == 1  # exactly once -- no retry
+
+
+def test_client_run_turn_stream_retries_transient_error_before_first_delta(monkeypatch):
+    from mazu.llm import client as client_module
+    from mazu.llm.types import AgentResponse
+
+    monkeypatch.setenv("MAZU_MODEL", "deepseek:deepseek-chat")
+    monkeypatch.setattr(client_module.time, "sleep", lambda _: None)
+    call_count = {"n": 0}
+    received: list[str] = []
+
+    def _fake_run_turn_stream(self, messages, system, tools, model, on_delta, effort=None):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            raise MazuTransientError("503 overloaded before first token")
+        on_delta("clean response")
+        return AgentResponse(
+            content=[{"type": "text", "text": "clean response"}],
+            stop_reason="end_turn",
+            usage={},
+        )
+
+    monkeypatch.setattr(DeepSeekProvider, "run_turn_stream", _fake_run_turn_stream)
+
+    resp = client_module.run_turn_stream([], "sys", [], on_delta=received.append)
+    assert call_count["n"] == 2
+    assert received == ["clean response"]
+    assert resp.content[0]["text"] == "clean response"

@@ -347,3 +347,23 @@ def test_extract_memories_on_compaction_inserts_into_memory_store(monkeypatch, t
 
 def test_extract_memories_on_compaction_returns_none_when_memory_disabled():
     assert extract_memories_on_compaction(None, "s1", model=None) is None
+
+
+def test_trigger_tokens_for_model_scales_by_context_window_and_caps():
+    from mazu.agent.compaction import (
+        DEFAULT_TRIGGER_TOKENS,
+        MAX_AUTO_TRIGGER_TOKENS,
+        trigger_tokens_for_model,
+    )
+
+    assert trigger_tokens_for_model("deepseek:deepseek-chat") == int(128_000 * 0.60)
+    assert trigger_tokens_for_model("deepseek:deepseek-flash") == MAX_AUTO_TRIGGER_TOKENS
+    assert trigger_tokens_for_model("anthropic:claude-sonnet-5") == MAX_AUTO_TRIGGER_TOKENS
+    assert trigger_tokens_for_model("local:unknown-tiny-model") == DEFAULT_TRIGGER_TOKENS
+
+
+def test_estimate_tokens_includes_optional_system_prompt():
+    msgs = [_user("abcd" * 10)]  # 10 tokens
+    base = estimate_tokens(msgs)
+    with_sys = estimate_tokens(msgs, system_prompt="x" * 400)  # +100 tokens
+    assert with_sys == base + 100

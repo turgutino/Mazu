@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Callable
 
+from mazu.llm.capabilities import CONTEXT_WINDOW_TOKENS
 from mazu.llm.client import _split_model, default_model, extract_cost_tokens, run_turn
 from mazu.llm.pricing import estimate_cost
 from mazu.memory.extraction import CHEAP_MODEL_BY_PROVIDER, render_transcript
@@ -17,11 +18,13 @@ OnCompacted = Callable[[list[dict]], None]
 # for cost estimation in llm/pricing.py.
 CHARS_PER_TOKEN_ESTIMATE = 4
 
-# Deliberately conservative and shared across providers rather than looked up per
-# model: better to compact a bit earlier than strictly necessary on a large-context
-# model than to risk a context-length error on a smaller one. Revisit with a real
-# per-model context-window table if this proves too aggressive in practice.
+# Fallback trigger when a model isn't in CONTEXT_WINDOW_TOKENS. For known models,
+# trigger_tokens_for_model() scales to 60% of the model's context window, capped at
+# MAX_AUTO_TRIGGER_TOKENS so very large (200K-1M) windows still compact before input
+# latency/cost degrades attention quality.
 DEFAULT_TRIGGER_TOKENS = 60_000
+MIN_AUTO_TRIGGER_TOKENS = 32_000
+MAX_AUTO_TRIGGER_TOKENS = 100_000
 DEFAULT_KEEP_RECENT = 10
 # Used only for the reactive fallback after an actual MazuContextLengthError -- keep
 # much less so the retry has the best chance of fitting.
@@ -55,13 +58,31 @@ def _message_text(content) -> str:
     return " ".join(parts)
 
 
-def estimate_tokens(messages: list[dict]) -> int:
+def trigger_tokens_for_model(model: str | None) -> int:
+    """Compute a sensible proactive compaction threshold for `model` based on its
+    documented context window, falling back to DEFAULT_TRIGGER_TOKENS if unknown.
+    """
+    provider_name, model_name = _split_model(model or default_model())
+    resolved = f"{provider_name}:{model_name}"
+    ctx = CONTEXT_WINDOW_TOKENS.get(resolved)
+    if not ctx:
+        return DEFAULT_TRIGGER_TOKENS
+    return max(MIN_AUTO_TRIGGER_TOKENS, min(int(ctx * 0.60), MAX_AUTO_TRIGGER_TOKENS))
+
+
+def estimate_tokens(messages: list[dict], system_prompt: str | None = None) -> int:
     total_chars = sum(len(_message_text(m["content"])) for m in messages)
+    if system_prompt:
+        total_chars += len(system_prompt)
     return total_chars // CHARS_PER_TOKEN_ESTIMATE
 
 
-def needs_compaction(messages: list[dict], trigger_tokens: int = DEFAULT_TRIGGER_TOKENS) -> bool:
-    return estimate_tokens(messages) > trigger_tokens
+def needs_compaction(
+    messages: list[dict],
+    trigger_tokens: int = DEFAULT_TRIGGER_TOKENS,
+    system_prompt: str | None = None,
+) -> bool:
+    return estimate_tokens(messages, system_prompt=system_prompt) > trigger_tokens
 
 
 def _round_boundaries(messages: list[dict]) -> list[int]:
@@ -183,18 +204,23 @@ def summarize_for_compaction(
 def compact_if_needed(
     messages: list[dict],
     model: str | None,
-    trigger_tokens: int = DEFAULT_TRIGGER_TOKENS,
+    trigger_tokens: int | None = None,
     keep_recent: int = DEFAULT_KEEP_RECENT,
     usage_store: "UsageStore | None" = None,
     session_id: str | None = None,
     on_compacted: OnCompacted | None = None,
+    system_prompt: str | None = None,
 ) -> tuple[list[dict], bool]:
     """Proactive check, meant to be called once per round before the main model
     call. Returns (new_messages, True) if the estimated size exceeded
-    `trigger_tokens` and compaction actually happened; otherwise (messages, False)
-    with `messages` returned unchanged.
+    `trigger_tokens` (or the model-aware default when None) and compaction
+    actually happened; otherwise (messages, False) with `messages` returned
+    unchanged.
     """
-    if not needs_compaction(messages, trigger_tokens):
+    threshold = trigger_tokens if trigger_tokens is not None else trigger_tokens_for_model(model)
+    if system_prompt:
+        threshold = max(0, threshold - (len(system_prompt) // CHARS_PER_TOKEN_ESTIMATE))
+    if not needs_compaction(messages, threshold):
         return messages, False
     compacted = compact_messages(
         messages,
