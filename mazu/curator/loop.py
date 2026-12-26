@@ -4,6 +4,7 @@ from mazu.curator.budget import CuratorBudget
 from mazu.curator.client import run_curator_turn
 from mazu.llm.client import extract_cost_tokens, summarize_usage
 from mazu.llm.pricing import estimate_cost
+from mazu.tools.base import truncate_tool_output
 from mazu.tools.registry import ToolRegistry
 
 
@@ -77,11 +78,12 @@ def run_curator_pass(
                 })
                 continue
             result = tool.handler(block["input"])
+            safe_output = truncate_tool_output(result.content)
             if verbose:
-                print(f"  [curator] {block['name']}({block['input']}) -> {result.content[:200]}")
+                print(f"  [curator] {block['name']}({block['input']}) -> {safe_output[:200]}")
             tool_results.append({
                 "type": "tool_result", "tool_use_id": block["id"],
-                "content": result.content, "is_error": result.is_error,
+                "content": safe_output, "is_error": result.is_error,
             })
         messages.append({"role": "user", "content": tool_results})
     else:

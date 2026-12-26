@@ -29,6 +29,7 @@ new rule; a new signal that wasn't captured historically can't be reconstructed.
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+import re
 
 from mazu.agent.explore import _rank_key
 from mazu.runs.store import RunStore
@@ -49,13 +50,23 @@ _TASK_TYPE_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
 TASK_TYPES = [t for t, _ in _TASK_TYPE_KEYWORDS] + ["general"]
 
 
+_TASK_TYPE_PATTERNS: list[tuple[str, re.Pattern]] = [
+    (
+        task_type,
+        re.compile(r"\b(?:" + "|".join(re.escape(kw) for kw in keywords) + r")\b"),
+    )
+    for task_type, keywords in _TASK_TYPE_KEYWORDS
+]
+
+
 def classify_task(task: str) -> str:
     """Never returns None -- 'general' is the catch-all so every GROUP BY task_type
-    query stays total, not partial. See module docstring for known limitations.
+    query stays total, not partial. Uses word-boundary matching so words like
+    'prefix' or 'address' don't false-match 'fix' or 'add'.
     """
     lowered = task.lower()
-    for task_type, keywords in _TASK_TYPE_KEYWORDS:
-        if any(kw in lowered for kw in keywords):
+    for task_type, pattern in _TASK_TYPE_PATTERNS:
+        if pattern.search(lowered):
             return task_type
     return "general"
 

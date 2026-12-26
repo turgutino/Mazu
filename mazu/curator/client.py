@@ -16,10 +16,10 @@ from mazu.llm.client import _split_model
 from mazu.llm.retry import with_retry
 from mazu.llm.types import AgentResponse
 
-# One provider instance per provider name, built lazily and cached for the life of
-# this process (each `mazu curator run` invocation is its own short-lived process,
-# so there's no need to handle a key changing mid-run).
-_providers: dict[str, object] = {}
+# Cached by (provider_name, key, base_url) so a long-lived mazu-web process
+# automatically picks up a changed curator_api_key or curator_base_url without
+# needing a server restart.
+_providers: dict[tuple[str, str, str], object] = {}
 
 
 class CuratorNotConfigured(RuntimeError):
@@ -80,13 +80,18 @@ def resolve_curator_provider() -> tuple[object, str]:
             "Curator is not configured. Run `mazu curator setup`, or set both "
             "curator_model and curator_api_key (mazu config set / MAZU_CURATOR_API_KEY)."
         )
-    # Set once per process before first client construction -- the provider's
-    # _get_client() reads this env var lazily on first use.
+    # Set before client construction -- the provider's _get_client() reads this
+    # env var lazily on first use. Keying the cache by (provider, key, base_url)
+    # ensures updating curator_api_key or curator_base_url inside a long-lived
+    # mazu-web process immediately builds a fresh provider instead of reusing
+    # stale credentials.
     os.environ[CURATOR_API_KEY_ENV] = key
     provider_name, model_name = _split_model(model)
-    if provider_name not in _providers:
-        _providers[provider_name] = _build_provider(provider_name)
-    return _providers[provider_name], model_name
+    base_url = (curator_base_url() or "") if provider_name == "local" else ""
+    cache_key = (provider_name, key, base_url)
+    if cache_key not in _providers:
+        _providers[cache_key] = _build_provider(provider_name)
+    return _providers[cache_key], model_name
 
 
 def run_curator_turn(messages: list[dict], system: str, tools: list[dict]) -> AgentResponse:

@@ -204,3 +204,11 @@ def test_suggest_model_only_counts_matching_task_type(run_store, usage_store):
     for i in range(5):
         _seed_branch(run_store, usage_store, f"f{i}", "add a feature", "model-a", f"g{i}", 0.01, None)
     assert suggest_model(run_store, usage_store, "fix a crash") is None
+
+
+def test_classify_task_uses_word_boundaries():
+    assert classify_task("update user address field") == "general"
+    assert classify_task("change prefix format") == "general"
+    assert classify_task("knew about the schema") == "general"
+    assert classify_task("fix the prefix parser") == "bugfix"
+    assert classify_task("add address validation") == "feature"
