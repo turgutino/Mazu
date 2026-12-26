@@ -1,3 +1,7 @@
+import os
+from pathlib import Path
+import subprocess
+
 from mazu.action_log.store import ActionLogStore, record_action
 from mazu.agent.compaction import compact_if_needed, force_compact
 from mazu.agent.context import build_system_prompt
@@ -12,6 +16,7 @@ from mazu.llm.errors import MazuAPIError, MazuContextLengthError
 from mazu.llm.pricing import estimate_cost
 from mazu.memory.belief_log import BeliefShadowLogStore
 from mazu.memory.store import MemoryStore
+from mazu.runs.detect_test_command import detect_test_command
 from mazu.runs.store import RunStore
 from mazu.skills.manager import SkillManager
 from mazu.tools.base import ToolLoopGuard, truncate_tool_output
@@ -33,6 +38,43 @@ def _build_run_report(action_log_store: ActionLogStore | None, session_id: str) 
     }
 
 
+_VERIFY_TIMEOUT_SECONDS = 180
+_VERIFY_OUTPUT_MAX_CHARS = 8_000
+
+
+def _run_verify_command(command: str, root: Path, timeout: int = _VERIFY_TIMEOUT_SECONDS) -> tuple[bool, str]:
+    """Execute a verification/test command in `root` with UTF-8 safe decoding and
+    bounded head/tail output so failing test tracebacks can be fed back cleanly
+    into the autonomous self-healing loop.
+    """
+    try:
+        proc = subprocess.run(
+            command,
+            shell=True,
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env={
+                **os.environ,
+                "PYTHONIOENCODING": "utf-8",
+                "PYTHONUTF8": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"Verification command timed out after {timeout}s: {command}"
+    except Exception as e:
+        return False, f"Verification command failed to run: {e}"
+    combined = (proc.stdout or "")
+    if proc.stderr:
+        combined = (combined + "\n--- stderr ---\n" + proc.stderr).strip()
+    if not combined:
+        combined = f"(no output; exit code {proc.returncode})"
+    return proc.returncode == 0, truncate_tool_output(combined, max_chars=_VERIFY_OUTPUT_MAX_CHARS)
+
+
 def _print_run_report(
     session_id: str,
     stop_reason: str | None,
@@ -42,6 +84,7 @@ def _print_run_report(
     memories_saved: int,
     report: dict,
     dry_run: bool,
+    verify_status: str | None = None,
 ) -> None:
     header = "=== Dry-run report (nothing was actually changed) ===" if dry_run else "=== Run report ==="
     print(f"\n{header}")
@@ -53,6 +96,8 @@ def _print_run_report(
     print(f"Checkpoints created: {checkpoints_created}")
     print(f"Memories saved: {memories_saved}")
     print(f"Tool errors: {report['tool_error_count']}")
+    if verify_status is not None:
+        print(f"Verification: {verify_status}")
 
 
 def run_autonomous(
@@ -82,6 +127,9 @@ def run_autonomous(
     belief_log: "BeliefShadowLogStore | None" = None,
     auto_commit_baseline: bool = False,
     protect_tests: bool = False,
+    verify_command: str | None = None,
+    rollback_on_fail: bool = False,
+    max_verify_retries: int = 3,
 ) -> None:
     # The clean-baseline requirement exists so a real run's checkpoints are
     # meaningful diffs against a known-good starting point. A dry run never writes
@@ -170,6 +218,22 @@ def run_autonomous(
         f"{f' [FORKED from checkpoint {origin_checkpoint_id} onto branch {branch_name!r}]' if is_fork else ''}\n"
     )
 
+    resolved_verify_cmd: str | None = None
+    if verify_command:
+        if verify_command.strip().lower() == "auto":
+            resolved_verify_cmd = detect_test_command(checkpoint_manager.root)
+            if not resolved_verify_cmd:
+                print("[verify] --verify auto: no test command detected for this project; skipping verification.")
+        else:
+            resolved_verify_cmd = verify_command.strip()
+
+    if resolved_verify_cmd:
+        system_prompt += (
+            f"\n\nVerification is enabled (`{resolved_verify_cmd}`). When you finish, Mazu will "
+            "automatically run this command; if it fails, you will receive the failure output "
+            "and must fix the underlying issue rather than weakening tests."
+        )
+
     step = 0
     consecutive_failures = 0
     loop_guard = ToolLoopGuard()
@@ -182,11 +246,29 @@ def run_autonomous(
     total_cost = usage_cost_seen
     checkpoints_created = 0
     stop_reason: str | None = None
+    verify_passed: bool | None = None
+    verify_attempts = 0
+    last_verify_output = ""
+    baseline_checkpoint: dict | None = None
+    rolled_back = False
     # Only the very first snapshot of a forked run needs an explicit
     # parent_checkpoint_id override -- latest_for_session(session_id) can't find it
     # itself yet, since this brand-new session_id has never checkpointed before.
     # Every later snapshot in this run auto-resolves its parent via that same lookup.
     first_checkpoint_of_run = True
+    if resolved_verify_cmd and not dry_run:
+        baseline_checkpoint = checkpoint_manager.snapshot(
+            messages,
+            trigger="pre_run_verify_baseline",
+            summary=f"pre-run baseline: {task[:60]}",
+            session_id=session_id,
+            parent_checkpoint_id=(origin_checkpoint_id if first_checkpoint_of_run else None),
+        )
+        first_checkpoint_of_run = False
+        checkpoints_created += 1
+        print(f"[verify] enabled: {resolved_verify_cmd} (baseline {baseline_checkpoint['id']})")
+    elif resolved_verify_cmd and dry_run:
+        print(f"[dry-run] Would verify with: {resolved_verify_cmd}")
     try:
         while step < max_steps:
             if max_cost is not None and cost_trackable and total_cost >= max_cost:
@@ -326,6 +408,39 @@ def run_autonomous(
                     print(f"[step {step}] " + "\n".join(text_blocks))
 
                 if response.stop_reason != "tool_use":
+                    if resolved_verify_cmd and not dry_run:
+                        passed, verify_out = _run_verify_command(resolved_verify_cmd, checkpoint_manager.root)
+                        last_verify_output = verify_out
+                        record_action(
+                            action_log_store, session_id, "run", "verify_tests",
+                            {"command": resolved_verify_cmd},
+                            "ok" if passed else "error", verify_out,
+                        )
+                        if passed:
+                            verify_passed = True
+                            print(f"\n[verify] PASSED ({resolved_verify_cmd}). Task complete.")
+                            stop_reason = "end_turn"
+                            break
+                        verify_passed = False
+                        verify_attempts += 1
+                        print(
+                            f"\n[verify] FAILED (attempt {verify_attempts}/{max_verify_retries}): "
+                            f"{resolved_verify_cmd}"
+                        )
+                        if verify_attempts < max_verify_retries and step < max_steps:
+                            messages.append(
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"Verification failed (`{resolved_verify_cmd}` exited with non-zero status). "
+                                        "Fix the underlying issue before finishing. Do not weaken existing tests.\n\n"
+                                        f"Output:\n{verify_out}"
+                                    ),
+                                }
+                            )
+                            continue
+                        stop_reason = "verify_failed"
+                        break
                     print("\nTask complete (model signaled end_turn).")
                     stop_reason = "end_turn"
                     break
@@ -384,6 +499,8 @@ def run_autonomous(
             stop_reason = "max_steps"
     finally:
         memories_saved = 0
+        had_memory_store = memory_store is not None
+        memory_db_path = (checkpoint_manager.root / ".mazu" / "memory.db") if had_memory_store else None
         if memory_store is not None:
             usage_cost_before_finalize = (
                 usage_store.summary(session_id=session_id)["total_cost"]
@@ -399,6 +516,37 @@ def run_autonomous(
                 total_cost += extraction_cost
                 if shared_cost_tracker is not None:
                     shared_cost_tracker.add_and_check(extraction_cost)
+        if resolved_verify_cmd and not dry_run and verify_passed is not True:
+            if rollback_on_fail and baseline_checkpoint is not None:
+                try:
+                    checkpoint_manager.restore(baseline_checkpoint["id"])
+                    rolled_back = True
+                    print(
+                        f"[verify] rolled back working tree to clean pre-run checkpoint "
+                        f"{baseline_checkpoint['id']}"
+                    )
+                except Exception as e:
+                    print(f"[verify] rollback failed: {e}")
+            if had_memory_store and memory_db_path is not None and last_verify_output:
+                try:
+                    ms = MemoryStore(memory_db_path)
+                    try:
+                        ms.add(
+                            category="mistake",
+                            title=f"Verification failed for run: {task[:60]}",
+                            body=(
+                                f"Command `{resolved_verify_cmd}` failed after {verify_attempts} attempt(s).\n"
+                                f"Last output:\n{last_verify_output[:600]}"
+                            ),
+                            tags="verify-failed",
+                            source="auto_extracted",
+                            session_id=session_id,
+                        )
+                        memories_saved += 1
+                    finally:
+                        ms.close()
+                except Exception:
+                    pass
         if global_memory_store is not None:
             global_memory_store.close()
         if belief_log is not None:
@@ -406,9 +554,20 @@ def run_autonomous(
         if run_store is not None:
             status = "completed" if stop_reason == "end_turn" else "stopped"
             run_store.finish(session_id, status=status, stop_reason=stop_reason or "unknown", memories_saved=memories_saved)
+        verify_status: str | None = None
+        if resolved_verify_cmd:
+            if dry_run:
+                verify_status = f"skipped (dry-run; would run `{resolved_verify_cmd}`)"
+            elif verify_passed is True:
+                verify_status = f"PASSED (`{resolved_verify_cmd}`)"
+            elif rolled_back:
+                verify_status = f"FAILED (`{resolved_verify_cmd}`) — rolled back to {baseline_checkpoint['id']}"
+            else:
+                verify_status = f"FAILED (`{resolved_verify_cmd}`)"
         report = _build_run_report(action_log_store, session_id)
         _print_run_report(
-            session_id, stop_reason, step, max_steps, checkpoints_created, memories_saved, report, dry_run
+            session_id, stop_reason, step, max_steps, checkpoints_created, memories_saved, report, dry_run,
+            verify_status=verify_status,
         )
         if usage_store is not None:
             usage_store.close()

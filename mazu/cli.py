@@ -638,6 +638,27 @@ def chat(
     "pass. Off by default; added after a benchmark showed agents rewriting a passing test "
     "to fit their own fix.",
 )
+@click.option(
+    "--verify",
+    is_flag=True,
+    default=False,
+    help="Verify-and-Heal: automatically detect and run the project's test command when the "
+    "agent signals completion; if tests fail, feed the failure output back so the agent "
+    "self-corrects before finishing.",
+)
+@click.option(
+    "--test-command",
+    "verify_command",
+    default=None,
+    help="Explicit verification command to run when the agent finishes (implies Verify-and-Heal).",
+)
+@click.option(
+    "--rollback-on-fail",
+    is_flag=True,
+    default=False,
+    help="When verification is enabled and still fails at run end, automatically restore the "
+    "clean pre-run checkpoint so the working tree is never left broken.",
+)
 def run(
     task: str | None,
     max_steps: int,
@@ -653,6 +674,9 @@ def run(
     model: str | None,
     auto_commit_baseline: bool,
     protect_tests: bool,
+    verify: bool,
+    verify_command: str | None,
+    rollback_on_fail: bool,
 ) -> None:
     """Run a task autonomously (multi-step, unattended), checkpointing along the way."""
     root = Path.cwd()
@@ -778,6 +802,8 @@ def run(
         belief_log=belief_log,
         auto_commit_baseline=auto_commit_baseline,
         protect_tests=protect_tests,
+        verify_command=verify_command or ("auto" if verify else None),
+        rollback_on_fail=rollback_on_fail,
     )
 
 
