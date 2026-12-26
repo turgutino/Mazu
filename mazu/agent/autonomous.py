@@ -173,7 +173,8 @@ def run_autonomous(
         if memory_store is not None:
             memory_store.start_session(session_id)
     system_prompt = build_system_prompt(
-        memory_store, skill_manager, query=task, global_memory_store=global_memory_store
+        memory_store, skill_manager, query=task, global_memory_store=global_memory_store,
+        root=checkpoint_manager.root,
     )
     if protect_tests:
         system_prompt += "\n\n" + PROTECT_TESTS_NOTE

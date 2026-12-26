@@ -179,7 +179,8 @@ def run_chat_loop(
                 if memory_store is not None and not is_resume:
                     memory_store.start_session(session_id)
                 system_prompt = build_system_prompt(
-                    memory_store, skill_manager, query=user_input, global_memory_store=global_memory_store
+                    memory_store, skill_manager, query=user_input, global_memory_store=global_memory_store,
+                    root=(checkpoint_manager.root if checkpoint_manager is not None else None),
                 )
                 if system_prompt.strip() != "":
                     print("[memory] loaded prior context relevant to this task\n")
