@@ -10,6 +10,7 @@ print directly) but runs full autonomous agents that actually write files and
 create checkpoints, rather than council's read-only advisory Q&A.
 """
 
+import os
 import shutil
 import subprocess
 import uuid
@@ -181,7 +182,9 @@ def _run_one_branch(
                 shell=True,
                 cwd=worktree_path,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
                 timeout=_TEST_TIMEOUT_SECONDS,
             )
             test_passed = proc.returncode == 0

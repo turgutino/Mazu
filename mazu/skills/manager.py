@@ -7,6 +7,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from mazu.tools.fs import _atomic_write_text
+
 NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 SKILL_TEMPLATE = """\
@@ -32,7 +34,19 @@ class SkillManager:
         self.root = root
         self.skills_dir = root / ".mazu" / "skills"
 
+    @staticmethod
+    def _is_valid_name(name: str) -> bool:
+        return isinstance(name, str) and bool(NAME_RE.match(name))
+
     def _dir(self, name: str) -> Path:
+        if not self._is_valid_name(name):
+            raise ValueError(
+                "name must be a valid identifier: letters, digits, underscore, not starting with a digit"
+            )
+        resolved = (self.skills_dir / name).resolve()
+        skills_root = self.skills_dir.resolve()
+        if skills_root not in resolved.parents:
+            raise ValueError(f"skill name '{name}' escapes skills directory")
         return self.skills_dir / name
 
     def save(self, name: str, description: str, code: str, tags: str = "") -> None:
@@ -67,9 +81,15 @@ class SkillManager:
                 "do not include imports, an `if __name__ == \"__main__\":` block, or any "
                 "other script boilerplate; that wrapper is added automatically."
             )
+        wrapped_code = SKILL_TEMPLATE.format(code=code)
+        try:
+            compile(wrapped_code, f"<skill:{name}>", "exec")
+        except SyntaxError as e:
+            raise ValueError(f"Syntax error in skill code (line {e.lineno}): {e.msg}") from e
+
         skill_dir = self._dir(name)
         skill_dir.mkdir(parents=True, exist_ok=True)
-        (skill_dir / "skill.py").write_text(SKILL_TEMPLATE.format(code=code), encoding="utf-8")
+        _atomic_write_text(skill_dir / "skill.py", wrapped_code)
 
         existing = self.get_meta(name) or {}
         meta = {
@@ -92,6 +112,8 @@ class SkillManager:
         self._write_meta(name, meta)
 
     def get_meta(self, name: str) -> dict | None:
+        if not self._is_valid_name(name):
+            return None
         meta_path = self._dir(name) / "meta.json"
         if not meta_path.exists():
             return None
@@ -101,9 +123,11 @@ class SkillManager:
             return None
 
     def _write_meta(self, name: str, meta: dict) -> None:
-        (self._dir(name) / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        _atomic_write_text(self._dir(name) / "meta.json", json.dumps(meta, indent=2))
 
     def read_code(self, name: str) -> str | None:
+        if not self._is_valid_name(name):
+            return None
         skill_path = self._dir(name) / "skill.py"
         if not skill_path.exists():
             return None
@@ -125,6 +149,8 @@ class SkillManager:
         return metas
 
     def exists(self, name: str) -> bool:
+        if not self._is_valid_name(name):
+            return False
         return (self._dir(name) / "skill.py").exists()
 
     def archive(self, name: str, reason: str | None = None) -> bool:
@@ -172,6 +198,8 @@ class SkillManager:
         return True
 
     def run(self, name: str, args: dict, timeout: int = 60) -> tuple[str, bool]:
+        if not self._is_valid_name(name):
+            return f"Invalid skill name: '{name}'", True
         skill_path = self._dir(name) / "skill.py"
         if not skill_path.exists():
             return f"No skill named '{name}'", True
@@ -196,24 +224,35 @@ class SkillManager:
                 env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
             )
         except subprocess.TimeoutExpired:
+            self._bump_usage(name, succeeded=False)
             return f"Skill '{name}' timed out after {timeout}s", True
-        self._bump_usage(name)
+        succeeded = proc.returncode == 0
+        self._bump_usage(name, succeeded=succeeded)
         output = proc.stdout
         if proc.stderr:
             output += "\n--- stderr ---\n" + proc.stderr
-        return output, proc.returncode != 0
+        return output, not succeeded
 
-    def _bump_usage(self, name: str) -> None:
-        meta_path = self._dir(name) / "meta.json"
+    def _bump_usage(self, name: str, succeeded: bool = True) -> None:
+        meta = self.get_meta(name)
+        if meta is None:
+            return
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta["usage_count"] = meta.get("usage_count", 0) + 1
             meta["last_used_at"] = datetime.now(timezone.utc).isoformat()
-            meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            if succeeded:
+                meta["success_count"] = meta.get("success_count", 0) + 1
+                meta["last_outcome"] = "ok"
+            else:
+                meta["failure_count"] = meta.get("failure_count", 0) + 1
+                meta["last_outcome"] = "error"
+            self._write_meta(name, meta)
         except Exception:
             pass
 
     def delete(self, name: str) -> bool:
+        if not self._is_valid_name(name):
+            return False
         skill_dir = self._dir(name)
         if not skill_dir.exists():
             return False
