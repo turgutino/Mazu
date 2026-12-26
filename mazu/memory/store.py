@@ -73,6 +73,12 @@ class MemoryStore:
         if "needs_review" not in columns:
             self.conn.execute("ALTER TABLE memories ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0")
             self.conn.commit()
+        if "file_paths" not in columns:
+            self.conn.execute("ALTER TABLE memories ADD COLUMN file_paths TEXT")
+            self.conn.commit()
+        if "git_commit" not in columns:
+            self.conn.execute("ALTER TABLE memories ADD COLUMN git_commit TEXT")
+            self.conn.commit()
 
     def add(
         self,
@@ -84,14 +90,26 @@ class MemoryStore:
         session_id: str | None = None,
         pinned: bool = False,
         embedding: list[float] | None = None,
+        file_paths: list[str] | str | None = None,
+        git_commit: str | None = None,
     ) -> int:
         now = _now()
         embedding_json = serialize_embedding(embedding) if embedding is not None else None
+        if isinstance(file_paths, list):
+            cleaned_paths = [str(p).strip().replace("\\", "/") for p in file_paths if str(p).strip()]
+            file_paths_str = ",".join(dict.fromkeys(cleaned_paths)) or None
+        elif isinstance(file_paths, str):
+            file_paths_str = file_paths.strip() or None
+        else:
+            file_paths_str = None
         cur = self.conn.execute(
             "INSERT INTO memories "
-            "(created_at, updated_at, category, title, body, tags, source, session_id, pinned, embedding) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (now, now, category, title, body, tags, source, session_id, int(pinned), embedding_json),
+            "(created_at, updated_at, category, title, body, tags, source, session_id, pinned, embedding, file_paths, git_commit) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                now, now, category, title, body, tags, source, session_id,
+                int(pinned), embedding_json, file_paths_str, git_commit,
+            ),
         )
         self.conn.commit()
         return cur.lastrowid

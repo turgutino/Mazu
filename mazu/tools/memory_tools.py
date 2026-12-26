@@ -1,8 +1,56 @@
+from pathlib import Path
+import re
+import subprocess
+
 from mazu.memory.embeddings import embed_text
 from mazu.memory.store import MemoryStore, _memory_similarity
 from mazu.tools.base import Tool, ToolResult
 
 CATEGORIES = ["decision", "convention", "mistake", "task_outcome", "fact", "user_preference"]
+_PATH_TOKEN_RE = re.compile(r"[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,10}")
+
+
+def _current_git_head(project: str | None) -> str | None:
+    if not project:
+        return None
+    root = Path(project)
+    if not (root / ".git").exists():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+    except Exception:
+        return None
+
+
+def _extract_existing_file_paths(project: str | None, text: str) -> list[str]:
+    if not project or not text:
+        return []
+    root = Path(project).resolve()
+    found: list[str] = []
+    for raw in _PATH_TOKEN_RE.findall(text):
+        cleaned = raw.strip(".,:;`'\"()[]{}").replace("\\", "/")
+        if not cleaned or cleaned.startswith("/") or ".." in cleaned.split("/"):
+            continue
+        try:
+            candidate = (root / cleaned).resolve()
+            if root in candidate.parents and candidate.is_file():
+                rel = str(candidate.relative_to(root)).replace("\\", "/")
+                if rel not in found:
+                    found.append(rel)
+        except OSError:
+            continue
+        if len(found) >= 8:
+            break
+    return found
 
 
 def _observe_explicit_remember(
@@ -111,6 +159,17 @@ def make_memory_tools(
             old_row = (
                 target_store.get(int(supersedes_id)) if supersedes_id is not None else None
             )
+            linked_files = input.get("file_paths")
+            if category != "user_preference":
+                if not linked_files:
+                    linked_files = _extract_existing_file_paths(
+                        project, f"{input['title']} {input['body']}"
+                    )
+                git_commit = _current_git_head(project)
+            else:
+                linked_files = None
+                git_commit = None
+
             memory_id = target_store.add(
                 category=category,
                 title=input["title"],
@@ -119,6 +178,8 @@ def make_memory_tools(
                 source="explicit",
                 session_id=session_id,
                 embedding=embedding,
+                file_paths=linked_files,
+                git_commit=git_commit,
             )
             note = ""
             if supersedes_id is not None:
@@ -193,6 +254,15 @@ def make_memory_tools(
                             "changed, a convention that was updated — provide that memory's "
                             "id here so it gets retired instead of left active alongside the "
                             "new one."
+                        ),
+                    },
+                    "file_paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Optional relative file paths this memory describes (e.g. "
+                            "['mazu/agent/loop.py']). Mazu tracks these against git so "
+                            "future sessions flag the memory if those files later change."
                         ),
                     },
                 },

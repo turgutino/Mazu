@@ -1,3 +1,6 @@
+from pathlib import Path
+import subprocess
+
 from mazu.memory.bm25 import BM25
 from mazu.memory.embeddings import cosine_similarity, deserialize_embedding, embed_text, embeddings_available
 from mazu.memory.store import MemoryStore
@@ -104,7 +107,55 @@ def _order_floor_and_ranked(floor_rows: list, ranked: list) -> list:
     return ordered
 
 
-def _render_within_budget(ordered: list, floor_ids: set) -> tuple[list[str], list[int]]:
+def _stale_file_reason(row, root: Path | None) -> str | None:
+    """Zero-API staleness check for code-grounded memories: if a memory was linked
+    to specific relative `file_paths` at `git_commit`, check whether any of those
+    files were deleted or modified since `git_commit` (committed or uncommitted).
+    """
+    if root is None:
+        return None
+    try:
+        raw_paths = row["file_paths"]
+        saved_commit = row["git_commit"]
+    except (KeyError, IndexError):
+        return None
+    if not raw_paths:
+        return None
+    paths = [p.strip() for p in str(raw_paths).split(",") if p.strip()]
+    if not paths:
+        return None
+
+    for rel in paths:
+        if not (root / rel).exists():
+            return f"stale: {rel} deleted"
+
+    if not saved_commit or not (root / ".git").exists():
+        return None
+
+    try:
+        # Check committed changes since saved_commit AND uncommitted local edits
+        diff_proc = subprocess.run(
+            ["git", "diff", "--name-only", saved_commit, "--", *paths],
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+        if diff_proc.returncode == 0 and diff_proc.stdout.strip():
+            changed = [ln.strip() for ln in diff_proc.stdout.splitlines() if ln.strip()]
+            first = changed[0]
+            extra = f" +{len(changed) - 1}" if len(changed) > 1 else ""
+            return f"stale: {first}{extra} changed"
+    except Exception:
+        return None
+    return None
+
+
+def _render_within_budget(
+    ordered: list, floor_ids: set, root: Path | None = None
+) -> tuple[list[str], list[int]]:
     """The single source of truth for which rows actually make it into a real
     context block, and in what grouping/order -- both build_context_block (which
     turns this into the literal injected text) and explain_retrieval (which turns
@@ -140,8 +191,13 @@ def _render_within_budget(ordered: list, floor_ids: set) -> tuple[list[str], lis
         header = f"### {CATEGORY_HEADINGS.get(category, category.title())}"
         header_added = False
         for row in rows:
-            source_tag = ", auto-extracted" if row["source"] == "auto_extracted" else ""
-            entry = f"- [id {row['id']}{source_tag}] {row['title']}: {row['body']} (tags: {row['tags'] or '-'})"
+            tag_parts = [f"id {row['id']}"]
+            if row["source"] == "auto_extracted":
+                tag_parts.append("auto-extracted")
+            stale_note = _stale_file_reason(row, root)
+            if stale_note:
+                tag_parts.append(stale_note)
+            entry = f"- [{', '.join(tag_parts)}] {row['title']}: {row['body']} (tags: {row['tags'] or '-'})"
             if row["id"] not in floor_ids and char_count + len(entry) > CONTEXT_CHAR_BUDGET:
                 break
             if not header_added:
@@ -157,7 +213,9 @@ def _render_within_budget(ordered: list, floor_ids: set) -> tuple[list[str], lis
     return lines, rendered_ids
 
 
-def build_context_block(store: MemoryStore, query: str = "", limit: int = 15) -> str:
+def build_context_block(
+    store: MemoryStore, query: str = "", limit: int = 15, root: Path | None = None
+) -> str:
     """Pinned memories and recent mistakes are always included (a floor that never
     depends on query relevance). The remaining slots are filled by BM25-ranking the
     rest of the active memories against `query` — this is the "semantically close"
@@ -177,7 +235,7 @@ def build_context_block(store: MemoryStore, query: str = "", limit: int = 15) ->
     if not ordered:
         return ""
 
-    body_lines, rendered_ids = _render_within_budget(ordered, floor_ids)
+    body_lines, rendered_ids = _render_within_budget(ordered, floor_ids, root=root)
     if not rendered_ids:
         return ""
 

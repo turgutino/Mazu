@@ -27,7 +27,7 @@ def build_system_prompt(
         if block:
             parts.append(block)
     if memory_store is not None:
-        block = build_context_block(memory_store, query=query)
+        block = build_context_block(memory_store, query=query, root=root)
         if block:
             parts.append(block)
     if skill_manager is not None:
