@@ -2,8 +2,10 @@ from pathlib import Path
 
 from mazu.memory.store import MemoryStore
 from mazu.skills.manager import SkillManager
+from mazu.tools.browser_tools import make_browser_tool
 from mazu.tools.fs import make_fs_tools
 from mazu.tools.memory_tools import make_memory_tools
+from mazu.tools.mission_tools import make_mission_tools
 from mazu.tools.orchestration_tools import make_orchestration_tools
 from mazu.tools.registry import ToolRegistry
 from mazu.tools.research_tool import make_research_tool
@@ -53,6 +55,11 @@ def build_registry(
         registry.register(tool)
     for tool in make_web_tools():
         registry.register(tool)
+    for tool in make_mission_tools(
+        root, model=model, usage_store=usage_store, session_id=session_id, dry_run=dry_run
+    ):
+        registry.register(tool)
+    registry.register(make_browser_tool(root, dry_run=dry_run))
     if include_orchestration:
         for tool in make_orchestration_tools(
             root=root,

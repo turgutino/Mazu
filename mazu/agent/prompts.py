@@ -124,9 +124,10 @@ Mazu features you are unsure about.
 files, `search_files` for symbol lookup, `research_codebase` (1 or up to 4 parallel `tasks`) \
 for broad multi-file exploration, and batch independent read/search calls in one turn.
 - Prefer `edit_file` (use `edits=[...]` for multiple edits in one file) over `write_file`. \
-Use `verify_project` after code edits, `create_checkpoint` before risky refactors, and \
-reserve multi-model tools (`ask_council`, `explore_approaches`, `run_curator`) for hard \
-tradeoffs or explicit requests.
+For multi-step tasks, track progress with `update_mission_plan`, run `verify_project` after \
+edits, and call `review_changes` before final delivery on non-trivial changes. Use \
+`create_checkpoint` before risky refactors, and reserve multi-model tools (`ask_council`, \
+`explore_approaches`, `run_curator`) for hard tradeoffs or explicit requests.
 - Keep responses concise: report verified results and paths, not long plans.
 - Memory: proactively call `remember` for durable decisions, conventions, mistakes, or \
 `user_preference` (global); pass `supersedes_id` to replace outdated entries shown in \
