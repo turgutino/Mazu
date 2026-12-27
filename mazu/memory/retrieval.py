@@ -154,7 +154,10 @@ def _stale_file_reason(row, root: Path | None) -> str | None:
 
 
 def _render_within_budget(
-    ordered: list, floor_ids: set, root: Path | None = None
+    ordered: list,
+    floor_ids: set,
+    root: Path | None = None,
+    linked_ids: set[int] | None = None,
 ) -> tuple[list[str], list[int]]:
     """The single source of truth for which rows actually make it into a real
     context block, and in what grouping/order -- both build_context_block (which
@@ -194,6 +197,8 @@ def _render_within_budget(
             tag_parts = [f"id {row['id']}"]
             if row["source"] == "auto_extracted":
                 tag_parts.append("auto-extracted")
+            if linked_ids and row["id"] in linked_ids:
+                tag_parts.append("linked")
             stale_note = _stale_file_reason(row, root)
             if stale_note:
                 tag_parts.append(stale_note)
@@ -231,11 +236,25 @@ def build_context_block(
     pool = [row for row in store.all_active() if row["id"] not in floor_ids]
     ranked = _rank_by_relevance(pool, query, limit)
 
+    # 1-hop zero-API graph expansion: pull active linked memories (e.g. a past
+    # mistake or decision touching the same file as a top-ranked match) within
+    # the exact same CONTEXT_CHAR_BUDGET so cost never increases.
+    linked_ids: set[int] = set()
+    if query and ranked:
+        seed_ids = [r["id"] for r in ranked[:3]]
+        seen_ids = floor_ids | {r["id"] for r in ranked}
+        neighbors = store.related_memories(seed_ids, exclude_ids=seen_ids, limit=3)
+        if neighbors:
+            linked_ids = {r["id"] for r in neighbors}
+            ranked = [*ranked, *neighbors]
+
     ordered = _order_floor_and_ranked(floor_rows, ranked)
     if not ordered:
         return ""
 
-    body_lines, rendered_ids = _render_within_budget(ordered, floor_ids, root=root)
+    body_lines, rendered_ids = _render_within_budget(
+        ordered, floor_ids, root=root, linked_ids=linked_ids
+    )
     if not rendered_ids:
         return ""
 

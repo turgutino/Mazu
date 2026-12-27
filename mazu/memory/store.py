@@ -79,6 +79,18 @@ class MemoryStore:
         if "git_commit" not in columns:
             self.conn.execute("ALTER TABLE memories ADD COLUMN git_commit TEXT")
             self.conn.commit()
+        self.conn.executescript(
+            "CREATE TABLE IF NOT EXISTS memory_edges ("
+            "  source_id INTEGER NOT NULL,"
+            "  target_id INTEGER NOT NULL,"
+            "  relation TEXT NOT NULL,"
+            "  created_at TEXT NOT NULL,"
+            "  PRIMARY KEY (source_id, target_id, relation)"
+            ");"
+            "CREATE INDEX IF NOT EXISTS idx_memory_edges_src ON memory_edges(source_id);"
+            "CREATE INDEX IF NOT EXISTS idx_memory_edges_dst ON memory_edges(target_id);"
+        )
+        self.conn.commit()
 
     def add(
         self,
@@ -112,7 +124,77 @@ class MemoryStore:
             ),
         )
         self.conn.commit()
-        return cur.lastrowid
+        new_id = cur.lastrowid
+        if file_paths_str:
+            self._auto_link_shared_files(new_id, file_paths_str)
+        return new_id
+
+    def add_edge(self, source_id: int, target_id: int, relation: str = "relates_to") -> bool:
+        """Records a lightweight graph edge between two memories (zero LLM cost)."""
+        if source_id == target_id or not relation:
+            return False
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO memory_edges (source_id, target_id, relation, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (source_id, target_id, relation, _now()),
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def _auto_link_shared_files(self, memory_id: int, file_paths_str: str, max_links: int = 5) -> None:
+        """Links `memory_id` to up to `max_links` recent active memories touching the same file(s)."""
+        paths = {p.strip() for p in file_paths_str.split(",") if p.strip()}
+        if not paths:
+            return
+        candidates = self.conn.execute(
+            "SELECT id, file_paths FROM memories "
+            "WHERE id != ? AND superseded_by IS NULL AND archived = 0 AND file_paths IS NOT NULL "
+            "ORDER BY created_at DESC, id DESC LIMIT 200",
+            (memory_id,),
+        ).fetchall()
+        linked = 0
+        now = _now()
+        for row in candidates:
+            other_paths = {p.strip() for p in str(row["file_paths"]).split(",") if p.strip()}
+            if paths & other_paths:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO memory_edges (source_id, target_id, relation, created_at) "
+                    "VALUES (?, ?, 'shares_file', ?)",
+                    (memory_id, row["id"], now),
+                )
+                linked += 1
+                if linked >= max_links:
+                    break
+        if linked:
+            self.conn.commit()
+
+    def related_memories(
+        self,
+        seed_ids: list[int],
+        exclude_ids: set[int] | None = None,
+        limit: int = 3,
+    ) -> list[sqlite3.Row]:
+        """1-hop active neighbor lookup over `memory_edges` (never returns superseded,
+        archived, or `supersedes`-retired rows so stale memories cannot resurrect).
+        """
+        if not seed_ids or limit <= 0:
+            return []
+        excluded = set(seed_ids) | (exclude_ids or set())
+        placeholders = ",".join("?" for _ in seed_ids)
+        rows = self.conn.execute(
+            f"SELECT DISTINCT m.* FROM memory_edges e "
+            f"JOIN memories m ON ("
+            f"  (e.source_id IN ({placeholders}) AND m.id = e.target_id) OR "
+            f"  (e.target_id IN ({placeholders}) AND m.id = e.source_id)"
+            f") "
+            f"WHERE e.relation != 'supersedes' "
+            f"  AND m.superseded_by IS NULL AND m.archived = 0 "
+            f"ORDER BY CASE m.category WHEN 'mistake' THEN 0 WHEN 'decision' THEN 1 "
+            f"  WHEN 'convention' THEN 2 ELSE 3 END, m.created_at DESC, m.id DESC",
+            (*seed_ids, *seed_ids),
+        ).fetchall()
+        out = [r for r in rows if r["id"] not in excluded]
+        return out[:limit]
 
     def find_duplicate(
         self,
@@ -292,6 +374,10 @@ class MemoryStore:
         }
 
     def forget(self, memory_id: int) -> bool:
+        self.conn.execute(
+            "DELETE FROM memory_edges WHERE source_id = ? OR target_id = ?",
+            (memory_id, memory_id),
+        )
         cur = self.conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
         self.conn.commit()
         return cur.rowcount > 0
@@ -300,10 +386,17 @@ class MemoryStore:
         """Marks `old_id` as replaced by `new_id`, retiring it from all_active()/
         search()/context injection without deleting it (audit trail preserved).
         """
+        now = _now()
         cur = self.conn.execute(
             "UPDATE memories SET superseded_by = ?, updated_at = ? WHERE id = ?",
-            (new_id, _now(), old_id),
+            (new_id, now, old_id),
         )
+        if cur.rowcount > 0 and old_id != new_id:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO memory_edges (source_id, target_id, relation, created_at) "
+                "VALUES (?, ?, 'supersedes', ?)",
+                (new_id, old_id, now),
+            )
         self.conn.commit()
         return cur.rowcount > 0
 
