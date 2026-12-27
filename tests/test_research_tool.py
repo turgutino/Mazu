@@ -1,0 +1,62 @@
+from pathlib import Path
+
+from mazu.llm.types import AgentResponse
+from mazu.tools import research_tool as research_module
+from mazu.tools.research_tool import make_research_tool
+from mazu.usage.store import UsageStore
+
+
+def test_research_codebase_runs_isolated_read_only_loop_and_logs_usage(tmp_path: Path, monkeypatch):
+    (tmp_path / "app.py").write_text("def handle_login():\n    return 'ok'\n", encoding="utf-8")
+    usage_store = UsageStore(tmp_path / "usage.db")
+    captured_tools: list[set[str]] = []
+
+    responses = iter([
+        AgentResponse(
+            content=[{
+                "type": "tool_use", "id": "r1", "name": "search_files",
+                "input": {"query": "handle_login"},
+            }],
+            stop_reason="tool_use",
+            usage={"input_tokens": 100, "output_tokens": 20},
+        ),
+        AgentResponse(
+            content=[{"type": "text", "text": "Found `handle_login` in `app.py:1`."}],
+            stop_reason="end_turn",
+            usage={"input_tokens": 150, "output_tokens": 30},
+        ),
+    ])
+
+    def _fake_run_turn(messages, system, tools, model=None):
+        captured_tools.append({t["name"] for t in tools})
+        return next(responses)
+
+    monkeypatch.setattr(research_module, "run_turn", _fake_run_turn)
+
+    tool = make_research_tool(
+        tmp_path, model="deepseek:deepseek-flash", usage_store=usage_store, session_id="s-res"
+    )
+    assert tool.destructive is False
+    result = tool.handler({"question": "Where is login handled?"})
+
+    assert not result.is_error
+    assert "[research (deepseek:deepseek-chat)]" in result.content
+    assert "app.py:1" in result.content
+    # Strictly read-only, no recursive research_codebase, no destructive tools
+    assert captured_tools[0] == {"read_file", "search_files", "list_dir", "glob_files"}
+
+    summary = usage_store.summary(session_id="s-res")
+    usage_store.close()
+    assert summary["total_calls"] == 2
+    assert summary["by_model"][0]["input_tokens"] == 250
+
+
+def test_research_codebase_blocks_path_traversal_and_respects_dry_run(tmp_path: Path):
+    tool = make_research_tool(tmp_path, dry_run=False)
+    err = tool.handler({"question": "find secrets", "path": "../../etc"})
+    assert err.is_error
+
+    dry_tool = make_research_tool(tmp_path, dry_run=True)
+    dry_res = dry_tool.handler({"question": "map routes"})
+    assert not dry_res.is_error
+    assert "[dry-run]" in dry_res.content
