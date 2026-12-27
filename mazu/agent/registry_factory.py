@@ -6,7 +6,7 @@ from mazu.tools.fs import make_fs_tools
 from mazu.tools.memory_tools import make_memory_tools
 from mazu.tools.orchestration_tools import make_orchestration_tools
 from mazu.tools.registry import ToolRegistry
-from mazu.tools.research_tool import make_research_tool
+from mazu.tools.research_tool import make_parallel_research_tool, make_research_tool
 from mazu.tools.shell import make_shell_tool
 from mazu.tools.skill_tools import make_skill_tools
 from mazu.tools.web_tools import make_web_tools
@@ -40,6 +40,11 @@ def build_registry(
         registry.register(tool)
     registry.register(
         make_research_tool(
+            root, model=model, usage_store=usage_store, session_id=session_id, dry_run=dry_run
+        )
+    )
+    registry.register(
+        make_parallel_research_tool(
             root, model=model, usage_store=usage_store, session_id=session_id, dry_run=dry_run
         )
     )
