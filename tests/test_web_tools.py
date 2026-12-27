@@ -30,6 +30,18 @@ def test_ssrf_guard_allows_public_ip():
     assert web_tools._validate_public_url("https://1.1.1.1/") is None
 
 
+def test_ssrf_guard_allows_public_domain_behind_vpn_fake_ip_but_blocks_literal(monkeypatch):
+    # Literal 198.18.x.x is still blocked, while a real public domain resolving
+    # through Clash/Sing-box TUN fake-ip DNS (198.18.0.0/15 or 2001:2::/48) is allowed.
+    assert web_tools._validate_public_url("http://198.18.0.70/") is not None
+    monkeypatch.setattr(
+        web_tools.socket,
+        "getaddrinfo",
+        lambda host, port: [(web_tools.socket.AF_INET, web_tools.socket.SOCK_STREAM, 6, "", ("198.18.0.70", 443))],
+    )
+    assert web_tools._validate_public_url("https://www.python.org/downloads/") is None
+
+
 def test_html_to_text_strips_scripts_and_styles():
     raw = """
     <html>

@@ -36,6 +36,22 @@ _HARD_MAX_CHARS = 24_000
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/?q="
 
 _BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
+# RFC 2544 (198.18.0.0/15) and RFC 5180 (2001:2::/48) are used by TUN VPNs
+# (Clash, Mihomo, Sing-box, v2rayN) in fake-ip DNS mode when routing public
+# internet domains. We still block literal IPs in these ranges, while allowing
+# real public domain names that resolve through a local VPN fake-ip DNS.
+_VPN_FAKE_IP_NETWORKS = (
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("2001:2::/48"),
+)
+
+
+def _is_vpn_fake_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(ip in net for net in _VPN_FAKE_IP_NETWORKS)
 
 
 def _is_blocked_ip(ip_str: str) -> bool:
@@ -85,7 +101,7 @@ def _validate_public_url(url: str) -> str | None:
         return f"Could not resolve host '{hostname}'."
     for info in infos:
         ip_str = info[4][0]
-        if _is_blocked_ip(ip_str):
+        if _is_blocked_ip(ip_str) and not _is_vpn_fake_ip(ip_str):
             return f"Blocked: host '{hostname}' resolves to non-public IP '{ip_str}'."
     return None
 
