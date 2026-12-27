@@ -239,7 +239,7 @@ def _default_execute_mission(
             read_store.close()
         stop_reason = (rec["stop_reason"] if rec is not None else None) or "completed"
         ok = stop_reason in ("completed", "end_turn", "verified")
-        tail = (log_buf.text().strip()[-1500:] if log_buf is not None else "")
+        tail = (log_buf.text().strip()[-4000:] if log_buf is not None else "")
         summary = tail or (f"Completed ({stop_reason})" if ok else f"Stopped: {stop_reason}")
         return ok, summary
     finally:
