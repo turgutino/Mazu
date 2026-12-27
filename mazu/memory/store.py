@@ -58,27 +58,23 @@ class MemoryStore:
         fail against it.
         """
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(memories)")}
-        if "embedding" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN embedding TEXT")
-            self.conn.commit()
-        if "retrieval_count" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN retrieval_count INTEGER NOT NULL DEFAULT 0")
-            self.conn.commit()
-        if "last_used_at" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN last_used_at TEXT")
-            self.conn.commit()
-        if "archived" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
-            self.conn.commit()
-        if "needs_review" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0")
-            self.conn.commit()
-        if "file_paths" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN file_paths TEXT")
-            self.conn.commit()
-        if "git_commit" not in columns:
-            self.conn.execute("ALTER TABLE memories ADD COLUMN git_commit TEXT")
-            self.conn.commit()
+        migrations = (
+            ("embedding", "TEXT"),
+            ("retrieval_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_used_at", "TEXT"),
+            ("archived", "INTEGER NOT NULL DEFAULT 0"),
+            ("needs_review", "INTEGER NOT NULL DEFAULT 0"),
+            ("file_paths", "TEXT"),
+            ("git_commit", "TEXT"),
+        )
+        for col, col_def in migrations:
+            if col not in columns:
+                try:
+                    self.conn.execute(f"ALTER TABLE memories ADD COLUMN {col} {col_def}")
+                    self.conn.commit()
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         self.conn.executescript(
             "CREATE TABLE IF NOT EXISTS memory_edges ("
             "  source_id INTEGER NOT NULL,"

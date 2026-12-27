@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS memories (
     -- only logs what it WOULD set this to (see mazu/memory/belief_log.py), it never
     -- actually sets it. Defaults to 0 for every row, old and new, so this column's
     -- mere existence changes no behavior by itself.
-    needs_review    INTEGER NOT NULL DEFAULT 0
+    needs_review    INTEGER NOT NULL DEFAULT 0,
+    file_paths      TEXT,
+    git_commit      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
