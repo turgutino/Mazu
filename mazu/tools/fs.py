@@ -1,3 +1,4 @@
+import ast
 import fnmatch
 import os
 import re
@@ -28,6 +29,94 @@ DEFAULT_GLOB_MAX_RESULTS = 200
 DEFAULT_SEARCH_MAX_RESULTS = 50
 _MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
 _MAX_SEARCH_LINE_CHARS = 240
+_MAX_OUTLINE_SYMBOLS = 200
+
+_GENERIC_OUTLINE_PATTERNS = (
+    # JS / TS / JSX / TSX functions, classes, arrow functions
+    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(class\s+[A-Za-z_$][\w$]*)"),
+    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(function\s*\*?\s+[A-Za-z_$][\w$]*\s*\([^)]*\))"),
+    re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>"),
+    # Go / Rust
+    re.compile(r"^\s*(func\s+(?:\([^)]*\)\s*)?[A-Za-z_][\w$]*\s*\([^)]*\))"),
+    re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?(fn\s+[A-Za-z_][\w$]*\s*[<(])"),
+    re.compile(r"^\s*(?:pub\s+)?(struct\s+[A-Za-z_][\w$]*|trait\s+[A-Za-z_][\w$]*|impl\s+[^{]+)"),
+)
+
+
+def _format_py_args(args: ast.arguments) -> str:
+    names = [a.arg for a in args.posonlyargs] + [a.arg for a in args.args]
+    if args.vararg:
+        names.append(f"*{args.vararg.arg}")
+    names.extend(a.arg for a in args.kwonlyargs)
+    if args.kwarg:
+        names.append(f"**{args.kwarg.arg}")
+    sig = ", ".join(names)
+    return sig if len(sig) <= 72 else sig[:69] + "..."
+
+
+def _outline_python(text: str) -> tuple[list[str], str | None]:
+    """Returns (symbol_lines, syntax_warning_or_none) using Python's stdlib ast."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return [], f"Python SyntaxError at line {exc.lineno}: {exc.msg}"
+
+    lines: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            end = getattr(node, "end_lineno", node.lineno)
+            lines.append(f"class {node.name} (L{node.lineno}-L{end})")
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    prefix = "async def" if isinstance(child, ast.AsyncFunctionDef) else "def"
+                    cend = getattr(child, "end_lineno", child.lineno)
+                    sig = _format_py_args(child.args)
+                    lines.append(f"  {prefix} {child.name}({sig}) (L{child.lineno}-L{cend})")
+                    if len(lines) >= _MAX_OUTLINE_SYMBOLS:
+                        return lines, None
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            end = getattr(node, "end_lineno", node.lineno)
+            sig = _format_py_args(node.args)
+            lines.append(f"{prefix} {node.name}({sig}) (L{node.lineno}-L{end})")
+        if len(lines) >= _MAX_OUTLINE_SYMBOLS:
+            return lines, None
+    return lines, None
+
+
+def _outline_generic(text: str) -> list[str]:
+    lines: list[str] = []
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        for pat in _GENERIC_OUTLINE_PATTERNS:
+            m = pat.search(raw)
+            if m:
+                sig = m.group(1).strip()
+                if len(sig) > 90:
+                    sig = sig[:87] + "..."
+                lines.append(f"L{line_no}: {sig}")
+                break
+        if len(lines) >= _MAX_OUTLINE_SYMBOLS:
+            break
+    return lines
+
+
+def _check_python_syntax_guard(path: Path, old_text: str, new_text: str) -> str | None:
+    """For .py files, blocks edits that introduce a SyntaxError into a previously valid file."""
+    if path.suffix.lower() != ".py":
+        return None
+    try:
+        ast.parse(new_text, filename=str(path))
+        return None
+    except SyntaxError as new_err:
+        try:
+            ast.parse(old_text, filename=str(path))
+        except SyntaxError:
+            # Original file was already syntactically broken; allow incremental repair.
+            return None
+        return (
+            f"Refused to write {path.name}: edit introduces Python SyntaxError at "
+            f"line {new_err.lineno}: {new_err.msg}"
+        )
 
 
 def _safe_path(root: Path, path: str) -> Path:
@@ -141,6 +230,36 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         try:
             p = _safe_path(root, input["path"])
             text = p.read_text(encoding="utf-8")
+
+            # Support both single-edit (old_str/new_str) and atomic multi-edit (edits: [...]).
+            raw_edits = input.get("edits")
+            if raw_edits is not None:
+                if not isinstance(raw_edits, list) or not raw_edits:
+                    return ToolResult("edits must be a non-empty list of {old_str, new_str} objects", is_error=True)
+                updated = text
+                ranges: list[str] = []
+                for idx_edit, item in enumerate(raw_edits, start=1):
+                    if not isinstance(item, dict) or "old_str" not in item or "new_str" not in item:
+                        return ToolResult(f"edits[{idx_edit}] must have old_str and new_str", is_error=True)
+                    old_i, new_i = item["old_str"], item["new_str"]
+                    cnt = updated.count(old_i)
+                    if cnt == 0:
+                        return ToolResult(f"edits[{idx_edit}]: old_str not found in file", is_error=True)
+                    if cnt > 1:
+                        return ToolResult(f"edits[{idx_edit}]: old_str matches {cnt} times; must be unique", is_error=True)
+                    pos = updated.index(old_i)
+                    s_line = updated[:pos].count("\n") + 1
+                    e_line = s_line + new_i.count("\n")
+                    ranges.append(f"L{s_line}-L{e_line}")
+                    updated = updated.replace(old_i, new_i, 1)
+                syntax_err = _check_python_syntax_guard(p, text, updated)
+                if syntax_err is not None:
+                    return ToolResult(syntax_err, is_error=True)
+                if dry_run:
+                    return ToolResult(f"[dry-run] Would apply {len(raw_edits)} edits to {input['path']}")
+                _atomic_write_text(p, updated)
+                return ToolResult(f"Edited {input['path']} ({len(raw_edits)} edits: {', '.join(ranges)})")
+
             old, new = input["old_str"], input["new_str"]
             count = text.count(old)
             if count == 0:
@@ -162,14 +281,40 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
             idx = text.index(old)
             start_line = text[:idx].count("\n") + 1
             end_line = start_line + new.count("\n")
+            updated = text.replace(old, new, 1)
+            syntax_err = _check_python_syntax_guard(p, text, updated)
+            if syntax_err is not None:
+                return ToolResult(syntax_err, is_error=True)
             # Even in dry-run mode, the file is still read and old_str's match count
             # validated above -- this is what makes the dry-run report trustworthy
             # (a plan that would fail for real fails here too, not just in the
             # eventual real run) rather than an unconditional "sure, would work."
             if dry_run:
                 return ToolResult(f"[dry-run] Would edit {input['path']} (replacing 1 occurrence)")
-            _atomic_write_text(p, text.replace(old, new, 1))
+            _atomic_write_text(p, updated)
             return ToolResult(f"Edited {input['path']} (lines {start_line}-{end_line})")
+        except Exception as e:
+            return ToolResult(str(e), is_error=True)
+
+    def code_outline(input: dict) -> ToolResult:
+        try:
+            p = _safe_path(root, input["path"])
+            if not p.is_file():
+                return ToolResult(f"Not a file: {input['path']}", is_error=True)
+            text = p.read_text(encoding="utf-8", errors="replace")
+            total_lines = len(text.splitlines())
+            if p.suffix.lower() == ".py":
+                symbols, warn = _outline_python(text)
+                if warn:
+                    fallback = _outline_generic(text)
+                    header = f"{input['path']} ({total_lines} lines) — {warn}"
+                    return ToolResult(header + ("\n" + "\n".join(fallback) if fallback else ""))
+            else:
+                symbols = _outline_generic(text)
+            if not symbols:
+                return ToolResult(f"{input['path']} ({total_lines} lines): (no top-level symbols found)")
+            suffix = f"\n[truncated at {_MAX_OUTLINE_SYMBOLS} symbols]" if len(symbols) >= _MAX_OUTLINE_SYMBOLS else ""
+            return ToolResult(f"{input['path']} ({total_lines} lines):\n" + "\n".join(symbols) + suffix)
         except Exception as e:
             return ToolResult(str(e), is_error=True)
 
@@ -333,8 +478,9 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         Tool(
             name="edit_file",
             description=(
-                "Replace an exact, unique occurrence of old_str with new_str in a file. "
-                "Fails if old_str appears zero or more than once."
+                "Replace an exact, unique occurrence of old_str with new_str in a file, "
+                "or pass edits=[{old_str, new_str}, ...] to apply multiple atomic edits in one call. "
+                "Automatically validates Python syntax before writing .py files."
             ),
             input_schema={
                 "type": "object",
@@ -342,11 +488,36 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
                     "path": {"type": "string"},
                     "old_str": {"type": "string"},
                     "new_str": {"type": "string"},
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old_str": {"type": "string"},
+                                "new_str": {"type": "string"},
+                            },
+                            "required": ["old_str", "new_str"],
+                        },
+                    },
                 },
-                "required": ["path", "old_str", "new_str"],
+                "required": ["path"],
             },
             handler=edit_file,
             destructive=True,
+        ),
+        Tool(
+            name="code_outline",
+            description=(
+                "Return a compact structural outline (classes, methods, functions, and exact "
+                "line ranges) of a source file without reading the whole file into context. "
+                "Uses Python AST for .py files and a fast parser for JS/TS/Go/Rust."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            handler=code_outline,
         ),
         Tool(
             name="list_dir",
