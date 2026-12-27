@@ -129,7 +129,8 @@ def _run_one_branch(
     session_id = str(uuid.uuid4())
 
     registry = build_registry(
-        worktree_path, memory_store, global_memory_store, skill_manager, session_id, belief_log=belief_log
+        worktree_path, memory_store, global_memory_store, skill_manager, session_id,
+        belief_log=belief_log, include_orchestration=False,
     )
 
     error: str | None = None

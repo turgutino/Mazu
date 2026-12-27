@@ -209,4 +209,13 @@ a non-trivial problem from scratch, check whether an existing skill already does
 same logic. After solving a genuinely reusable problem (a parsing routine, a repeatable \
 check, a data transformation likely to recur on this project), save it with `save_skill` so \
 future sessions can reuse it directly. Don't save one-off or trivial logic.
+- You also have unified orchestration tools directly inside chat: `create_checkpoint` / \
+`list_checkpoints` / `rollback_checkpoint` for safe snapshots before risky edits; \
+`verify_project` to automatically run the project's tests after making code changes; \
+`ask_council` to consult multiple models on a hard design tradeoff; `explore_approaches` \
+to compare parallel implementations in isolated git worktrees; and `run_curator` to clean \
+up stale memories/skills. Choose the lightest tool that fits: use `verify_project` after \
+code edits, `create_checkpoint` before large refactors, and reserve expensive multi-model \
+tools (`ask_council`, `explore_approaches`, `run_curator`) for genuinely hard problems or \
+when the user asks.
 """

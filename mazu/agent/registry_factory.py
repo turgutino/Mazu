@@ -4,6 +4,7 @@ from mazu.memory.store import MemoryStore
 from mazu.skills.manager import SkillManager
 from mazu.tools.fs import make_fs_tools
 from mazu.tools.memory_tools import make_memory_tools
+from mazu.tools.orchestration_tools import make_orchestration_tools
 from mazu.tools.registry import ToolRegistry
 from mazu.tools.research_tool import make_research_tool
 from mazu.tools.shell import make_shell_tool
@@ -20,6 +21,7 @@ def build_registry(
     belief_log=None,
     model: str | None = None,
     usage_store=None,
+    include_orchestration: bool = True,
 ) -> ToolRegistry:
     """Shared by mazu/cli.py (chat/run/council) and mazu/agent/explore.py -- pulled
     out of cli.py so explore.py (which needs to build one registry per worktree-
@@ -48,4 +50,17 @@ def build_registry(
         registry.register(tool)
     for tool in make_skill_tools(skill_manager, dry_run=dry_run):
         registry.register(tool)
+    if include_orchestration:
+        for tool in make_orchestration_tools(
+            root=root,
+            registry_ref=registry,
+            memory_store=memory_store,
+            global_memory_store=global_memory_store,
+            skill_manager=skill_manager,
+            usage_store=usage_store,
+            session_id=session_id,
+            model=model,
+            dry_run=dry_run,
+        ):
+            registry.register(tool)
     return registry

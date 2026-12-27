@@ -20,5 +20,5 @@ class ToolRegistry:
         return [
             tool.to_schema()
             for tool in self._tools.values()
-            if not tool.destructive and tool.name != "save_skill"
+            if not tool.destructive and tool.name not in ("save_skill", "create_checkpoint")
         ]
