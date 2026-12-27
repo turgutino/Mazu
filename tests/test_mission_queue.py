@@ -43,3 +43,37 @@ def test_mission_queue_runs_sequentially_with_checkpoints_and_delivery(tmp_path:
     assert items[0]["checkpoint_id"]
     assert items[1]["delivery"] is not None
     assert items[1]["delivery"]["file_count"] == 1
+
+
+def test_default_mission_executor_wires_run_autonomous_signature(tmp_path: Path, monkeypatch):
+    from mazu.agent import autonomous as autonomous_mod
+    from mazu.llm.types import AgentResponse
+
+    _init_git(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setattr(autonomous_mod, "finalize_session", lambda *a, **k: 0)
+    monkeypatch.setattr(
+        autonomous_mod,
+        "run_turn",
+        lambda messages, system, tools, model=None: AgentResponse(
+            stop_reason="end_turn",
+            content=[{"type": "text", "text": "Mission done."}],
+            usage={"input_tokens": 50, "output_tokens": 10},
+        ),
+    )
+
+    store = MissionQueueStore(tmp_path / ".mazu" / "mission_queue.db")
+    store.enqueue("Say hello", verify=False)
+    store.close()
+
+    runner = MissionQueueRunner(tmp_path, model="anthropic:claude-sonnet-5")
+    runner.start()
+    runner.join(timeout=15)
+
+    check = MissionQueueStore(tmp_path / ".mazu" / "mission_queue.db")
+    items = check.list_missions()
+    check.close()
+    assert len(items) == 1
+    assert items[0]["status"] == "done", f"Unexpected error: {items[0]['error']}"

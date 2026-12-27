@@ -138,43 +138,59 @@ def _default_execute_mission(root: Path, mission: dict, model: str | None) -> tu
     """Runs one mission through Mazu's existing autonomous Verify-and-Heal loop."""
     from mazu.agent.autonomous import run_autonomous
     from mazu.agent.registry_factory import build_registry
+    from mazu.config import load_config
     from mazu.memory.store import MemoryStore
+    from mazu.runs.detect_test_command import detect_test_command
+    from mazu.runs.store import RunStore
     from mazu.skills.manager import SkillManager
     from mazu.usage.store import UsageStore
 
+    load_config()
     mem = MemoryStore(root / ".mazu" / "memory.db")
     gmem = MemoryStore(Path.home() / ".mazu" / "global_memory.db")
     sm = SkillManager(root / ".mazu" / "skills")
     usage = UsageStore(Path.home() / ".mazu" / "usage.db")
+    run_store = RunStore(root / ".mazu" / "runs.db")
+    cm = CheckpointManager(root)
     sid = f"mission_{mission['id']}"
+    verify_cmd = detect_test_command(root) if mission.get("verify", True) else None
     try:
         reg = build_registry(
             root, mem, gmem, sm, sid,
             model=model, usage_store=usage, include_orchestration=True,
         )
-        result = run_autonomous(
-            task=mission["goal"],
-            root=root,
+        run_autonomous(
             registry=reg,
+            task=mission["goal"],
+            session_id=sid,
+            checkpoint_manager=cm,
             memory_store=mem,
             global_memory_store=gmem,
             skill_manager=sm,
-            model=model,
             max_steps=int(mission.get("max_steps") or 15),
-            max_cost=mission.get("max_cost"),
             allow_shell=True,
-            verify=bool(mission.get("verify", True)),
-            rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
+            max_cost=mission.get("max_cost"),
+            model=model,
             usage_store=usage,
+            run_store=run_store,
+            verify_command=verify_cmd,
+            rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
         )
-        stop_reason = getattr(result, "stop_reason", "completed")
+        read_store = RunStore(root / ".mazu" / "runs.db")
+        try:
+            rec = read_store.get(sid)
+        finally:
+            read_store.close()
+        stop_reason = (rec["stop_reason"] if rec is not None else None) or "completed"
         ok = stop_reason in ("completed", "end_turn", "verified")
-        summary = getattr(result, "final_text", "") or f"Finished ({stop_reason})"
+        summary = f"Completed ({stop_reason})" if ok else f"Stopped: {stop_reason}"
         return ok, summary
     finally:
-        mem.close()
-        gmem.close()
-        usage.close()
+        for s in (mem, gmem, usage, run_store):
+            try:
+                s.close()
+            except Exception:
+                pass
 
 
 class MissionQueueRunner:
