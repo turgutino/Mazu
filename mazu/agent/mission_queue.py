@@ -10,7 +10,9 @@ have Mazu execute them sequentially in the background:
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
+import io
 import json
 from pathlib import Path
 import sqlite3
@@ -134,7 +136,41 @@ class MissionQueueStore:
         self.conn.close()
 
 
-def _default_execute_mission(root: Path, mission: dict, model: str | None) -> tuple[bool, str]:
+class _LiveLogBuffer(io.TextIOBase):
+    """Thread-safe ring buffer capturing live stdout from run_autonomous."""
+
+    def __init__(self, max_chars: int = 8_000) -> None:
+        self._buf: list[str] = []
+        self._size = 0
+        self._max = max_chars
+        self._lock = threading.Lock()
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        with self._lock:
+            self._buf.append(s)
+            self._size += len(s)
+            if self._size > self._max * 2:
+                joined = "".join(self._buf)[-self._max :]
+                self._buf = [joined]
+                self._size = len(joined)
+        return len(s)
+
+    def flush(self) -> None:
+        pass
+
+    def text(self) -> str:
+        with self._lock:
+            return "".join(self._buf)[-self._max :]
+
+
+def _default_execute_mission(
+    root: Path,
+    mission: dict,
+    model: str | None,
+    log_buf: _LiveLogBuffer | None = None,
+) -> tuple[bool, str]:
     """Runs one mission through Mazu's existing autonomous Verify-and-Heal loop."""
     from mazu.agent.autonomous import run_autonomous
     from mazu.agent.registry_factory import build_registry
@@ -159,23 +195,43 @@ def _default_execute_mission(root: Path, mission: dict, model: str | None) -> tu
             root, mem, gmem, sm, sid,
             model=model, usage_store=usage, include_orchestration=True,
         )
-        run_autonomous(
-            registry=reg,
-            task=mission["goal"],
-            session_id=sid,
-            checkpoint_manager=cm,
-            memory_store=mem,
-            global_memory_store=gmem,
-            skill_manager=sm,
-            max_steps=int(mission.get("max_steps") or 15),
-            allow_shell=True,
-            max_cost=mission.get("max_cost"),
-            model=model,
-            usage_store=usage,
-            run_store=run_store,
-            verify_command=verify_cmd,
-            rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
-        )
+        if log_buf is not None:
+            with redirect_stdout(log_buf):
+                run_autonomous(
+                    registry=reg,
+                    task=mission["goal"],
+                    session_id=sid,
+                    checkpoint_manager=cm,
+                    memory_store=mem,
+                    global_memory_store=gmem,
+                    skill_manager=sm,
+                    max_steps=int(mission.get("max_steps") or 15),
+                    allow_shell=True,
+                    max_cost=mission.get("max_cost"),
+                    model=model,
+                    usage_store=usage,
+                    run_store=run_store,
+                    verify_command=verify_cmd,
+                    rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
+                )
+        else:
+            run_autonomous(
+                registry=reg,
+                task=mission["goal"],
+                session_id=sid,
+                checkpoint_manager=cm,
+                memory_store=mem,
+                global_memory_store=gmem,
+                skill_manager=sm,
+                max_steps=int(mission.get("max_steps") or 15),
+                allow_shell=True,
+                max_cost=mission.get("max_cost"),
+                model=model,
+                usage_store=usage,
+                run_store=run_store,
+                verify_command=verify_cmd,
+                rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
+            )
         read_store = RunStore(root / ".mazu" / "runs.db")
         try:
             rec = read_store.get(sid)
@@ -183,7 +239,8 @@ def _default_execute_mission(root: Path, mission: dict, model: str | None) -> tu
             read_store.close()
         stop_reason = (rec["stop_reason"] if rec is not None else None) or "completed"
         ok = stop_reason in ("completed", "end_turn", "verified")
-        summary = f"Completed ({stop_reason})" if ok else f"Stopped: {stop_reason}"
+        tail = (log_buf.text().strip()[-1500:] if log_buf is not None else "")
+        summary = tail or (f"Completed ({stop_reason})" if ok else f"Stopped: {stop_reason}")
         return ok, summary
     finally:
         for s in (mem, gmem, usage, run_store):
@@ -204,10 +261,15 @@ class MissionQueueRunner:
     ) -> None:
         self.root = root
         self.model = model
-        self._executor = executor or _default_execute_mission
+        self._custom_executor = executor
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._live_logs: dict[int, _LiveLogBuffer] = {}
+
+    def get_live_log(self, mission_id: int) -> str:
+        buf = self._live_logs.get(mission_id)
+        return buf.text() if buf is not None else ""
 
     @property
     def is_running(self) -> bool:
@@ -252,8 +314,13 @@ class MissionQueueRunner:
                     except Exception:
                         cp_id = None
                 store.mark_running(mission["id"], checkpoint_id=cp_id)
+                log_buf = _LiveLogBuffer()
+                self._live_logs[mission["id"]] = log_buf
                 try:
-                    ok, summary = self._executor(self.root, mission, self.model)
+                    if self._custom_executor is not None:
+                        ok, summary = self._custom_executor(self.root, mission, self.model)
+                    else:
+                        ok, summary = _default_execute_mission(self.root, mission, self.model, log_buf=log_buf)
                     delivery = collect_delivery_summary(self.root)
                     if delivery is not None and cp_id:
                         delivery["undo_checkpoint_id"] = cp_id
