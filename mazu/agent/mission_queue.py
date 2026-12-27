@@ -1,0 +1,260 @@
+"""Autonomous Background Mission Queue (Overnight / Away Runner) for Mazu.
+
+Lets the user queue multiple goals (e.g. 3-5 features/fixes), walk away, and
+have Mazu execute them sequentially in the background:
+- Pre-mission git checkpoint before each goal (independent 1-click rollback)
+- Full autonomous execution (`run_autonomous`) with Verify-and-Heal
+- End-of-mission Delivery Package summary persisted to `.mazu/mission_queue.db`
+- Clean stop between missions without corrupting in-progress work
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import threading
+from typing import Callable
+
+from mazu.checkpoint.manager import CheckpointManager
+from mazu.tools.mission_tools import collect_delivery_summary
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class MissionQueueStore:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(db_path)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS missions ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  goal TEXT NOT NULL,"
+            "  status TEXT NOT NULL DEFAULT 'pending',"
+            "  max_steps INTEGER NOT NULL DEFAULT 15,"
+            "  max_cost REAL,"
+            "  verify INTEGER NOT NULL DEFAULT 1,"
+            "  rollback_on_fail INTEGER NOT NULL DEFAULT 0,"
+            "  checkpoint_id TEXT,"
+            "  summary TEXT,"
+            "  delivery_json TEXT,"
+            "  error TEXT,"
+            "  created_at TEXT NOT NULL,"
+            "  started_at TEXT,"
+            "  finished_at TEXT"
+            ")"
+        )
+        self.conn.commit()
+
+    def enqueue(
+        self,
+        goal: str,
+        *,
+        max_steps: int = 15,
+        max_cost: float | None = None,
+        verify: bool = True,
+        rollback_on_fail: bool = False,
+    ) -> int:
+        goal_clean = goal.strip()
+        if not goal_clean:
+            raise ValueError("Mission goal must be non-empty.")
+        cur = self.conn.execute(
+            "INSERT INTO missions (goal, status, max_steps, max_cost, verify, rollback_on_fail, created_at) "
+            "VALUES (?, 'pending', ?, ?, ?, ?, ?)",
+            (goal_clean, int(max_steps), max_cost, int(bool(verify)), int(bool(rollback_on_fail)), _now()),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_missions(self, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM missions ORDER BY id ASC LIMIT ?", (limit,)
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["verify"] = bool(d["verify"])
+            d["rollback_on_fail"] = bool(d["rollback_on_fail"])
+            try:
+                d["delivery"] = json.loads(d["delivery_json"]) if d["delivery_json"] else None
+            except Exception:
+                d["delivery"] = None
+            out.append(d)
+        return out
+
+    def next_pending(self) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM missions WHERE status = 'pending' ORDER BY id ASC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def mark_running(self, mission_id: int, checkpoint_id: str | None = None) -> None:
+        self.conn.execute(
+            "UPDATE missions SET status = 'running', checkpoint_id = ?, started_at = ? WHERE id = ?",
+            (checkpoint_id, _now(), mission_id),
+        )
+        self.conn.commit()
+
+    def mark_finished(
+        self,
+        mission_id: int,
+        *,
+        ok: bool,
+        summary: str = "",
+        delivery: dict | None = None,
+        error: str | None = None,
+    ) -> None:
+        self.conn.execute(
+            "UPDATE missions SET status = ?, summary = ?, delivery_json = ?, error = ?, finished_at = ? "
+            "WHERE id = ?",
+            (
+                "done" if ok else "failed",
+                summary[:4000],
+                json.dumps(delivery) if delivery is not None else None,
+                (error or "")[:2000] if error else None,
+                _now(),
+                mission_id,
+            ),
+        )
+        self.conn.commit()
+
+    def delete_mission(self, mission_id: int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM missions WHERE id = ? AND status != 'running'", (mission_id,)
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+def _default_execute_mission(root: Path, mission: dict, model: str | None) -> tuple[bool, str]:
+    """Runs one mission through Mazu's existing autonomous Verify-and-Heal loop."""
+    from mazu.agent.autonomous import run_autonomous
+    from mazu.agent.registry_factory import build_registry
+    from mazu.memory.store import MemoryStore
+    from mazu.skills.manager import SkillManager
+    from mazu.usage.store import UsageStore
+
+    mem = MemoryStore(root / ".mazu" / "memory.db")
+    gmem = MemoryStore(Path.home() / ".mazu" / "global_memory.db")
+    sm = SkillManager(root / ".mazu" / "skills")
+    usage = UsageStore(Path.home() / ".mazu" / "usage.db")
+    sid = f"mission_{mission['id']}"
+    try:
+        reg = build_registry(
+            root, mem, gmem, sm, sid,
+            model=model, usage_store=usage, include_orchestration=True,
+        )
+        result = run_autonomous(
+            task=mission["goal"],
+            root=root,
+            registry=reg,
+            memory_store=mem,
+            global_memory_store=gmem,
+            skill_manager=sm,
+            model=model,
+            max_steps=int(mission.get("max_steps") or 15),
+            max_cost=mission.get("max_cost"),
+            allow_shell=True,
+            verify=bool(mission.get("verify", True)),
+            rollback_on_fail=bool(mission.get("rollback_on_fail", False)),
+            usage_store=usage,
+        )
+        stop_reason = getattr(result, "stop_reason", "completed")
+        ok = stop_reason in ("completed", "end_turn", "verified")
+        summary = getattr(result, "final_text", "") or f"Finished ({stop_reason})"
+        return ok, summary
+    finally:
+        mem.close()
+        gmem.close()
+        usage.close()
+
+
+class MissionQueueRunner:
+    """Sequential background worker executing queued missions one by one."""
+
+    def __init__(
+        self,
+        root: Path,
+        model: str | None = None,
+        executor: Callable[[Path, dict, str | None], tuple[bool, str]] | None = None,
+    ) -> None:
+        self.root = root
+        self.model = model
+        self._executor = executor or _default_execute_mission
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> bool:
+        with self._lock:
+            if self.is_running:
+                return False
+            self._stop_event.clear()
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+            return True
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def join(self, timeout: float | None = None) -> None:
+        t = self._thread
+        if t is not None:
+            t.join(timeout=timeout)
+
+    def _loop(self) -> None:
+        db_path = self.root / ".mazu" / "mission_queue.db"
+        store = MissionQueueStore(db_path)
+        try:
+            while not self._stop_event.is_set():
+                mission = store.next_pending()
+                if mission is None:
+                    break
+                cp_id: str | None = None
+                if (self.root / ".git").exists():
+                    try:
+                        cm = CheckpointManager(self.root)
+                        entry = cm.snapshot(
+                            [],
+                            trigger="pre_mission",
+                            summary=f"before mission #{mission['id']}: {mission['goal'][:60]}",
+                            session_id=f"mission_{mission['id']}",
+                        )
+                        cp_id = entry["id"]
+                    except Exception:
+                        cp_id = None
+                store.mark_running(mission["id"], checkpoint_id=cp_id)
+                try:
+                    ok, summary = self._executor(self.root, mission, self.model)
+                    delivery = collect_delivery_summary(self.root)
+                    if delivery is not None and cp_id:
+                        delivery["undo_checkpoint_id"] = cp_id
+                    store.mark_finished(
+                        mission["id"],
+                        ok=ok,
+                        summary=summary,
+                        delivery=delivery,
+                        error=None if ok else summary,
+                    )
+                except Exception as exc:
+                    store.mark_finished(
+                        mission["id"],
+                        ok=False,
+                        summary="",
+                        delivery=None,
+                        error=str(exc),
+                    )
+        finally:
+            store.close()
