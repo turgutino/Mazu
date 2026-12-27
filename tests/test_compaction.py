@@ -356,7 +356,7 @@ def test_trigger_tokens_for_model_scales_by_context_window_and_caps():
         trigger_tokens_for_model,
     )
 
-    assert trigger_tokens_for_model("deepseek:deepseek-chat") == int(128_000 * 0.60)
+    assert trigger_tokens_for_model("deepseek:deepseek-chat") == min(int(128_000 * 0.60), MAX_AUTO_TRIGGER_TOKENS)
     assert trigger_tokens_for_model("deepseek:deepseek-flash") == MAX_AUTO_TRIGGER_TOKENS
     assert trigger_tokens_for_model("anthropic:claude-sonnet-5") == MAX_AUTO_TRIGGER_TOKENS
     assert trigger_tokens_for_model("local:unknown-tiny-model") == DEFAULT_TRIGGER_TOKENS

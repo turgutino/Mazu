@@ -22,9 +22,9 @@ CHARS_PER_TOKEN_ESTIMATE = 4
 # trigger_tokens_for_model() scales to 60% of the model's context window, capped at
 # MAX_AUTO_TRIGGER_TOKENS so very large (200K-1M) windows still compact before input
 # latency/cost degrades attention quality.
-DEFAULT_TRIGGER_TOKENS = 60_000
+DEFAULT_TRIGGER_TOKENS = 50_000
 MIN_AUTO_TRIGGER_TOKENS = 32_000
-MAX_AUTO_TRIGGER_TOKENS = 100_000
+MAX_AUTO_TRIGGER_TOKENS = 64_000
 DEFAULT_KEEP_RECENT = 10
 # Used only for the reactive fallback after an actual MazuContextLengthError -- keep
 # much less so the retry has the best chance of fitting.

@@ -32,7 +32,7 @@ _USER_AGENT = (
 )
 _TIMEOUT_SECONDS = 12.0
 _MAX_DOWNLOAD_BYTES = 512 * 1024
-_DEFAULT_MAX_CHARS = 12_000
+_DEFAULT_MAX_CHARS = 8_000
 _HARD_MAX_CHARS = 24_000
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/?q="
 _DDG_LITE_URL = "https://lite.duckduckgo.com/lite/?q="

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import json
 from typing import Callable
 
-DEFAULT_MAX_TOOL_OUTPUT_CHARS = 32_000
+DEFAULT_MAX_TOOL_OUTPUT_CHARS = 16_000
 DEFAULT_MAX_TOOL_ROUNDS = 25
 REPEATED_ERROR_THRESHOLD = 3
 

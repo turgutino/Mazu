@@ -167,13 +167,13 @@ def test_read_file_supports_line_range_and_truncates_large_files(tools, tmp_path
     big = "\n".join(f"line_{i}" for i in range(1, 501))
     (tmp_path / "big.txt").write_text(big, encoding="utf-8")
 
-    # Default read caps at 400 lines with clear continuation hint
+    # Default read caps at 250 lines with clear continuation hint
     res_default = tools["read_file"].handler({"path": "big.txt"})
     assert not res_default.is_error
     assert "1\tline_1" in res_default.content
-    assert "400\tline_400" in res_default.content
-    assert "401\tline_401" not in res_default.content
-    assert "showing lines 1-400 of 500" in res_default.content
+    assert "250\tline_250" in res_default.content
+    assert "251\tline_251" not in res_default.content
+    assert "showing lines 1-250 of 500" in res_default.content
 
     # Explicit range reads exact slice
     res_slice = tools["read_file"].handler({"path": "big.txt", "start_line": 401, "end_line": 405})
