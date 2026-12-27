@@ -9,6 +9,7 @@ from mazu.tools.registry import ToolRegistry
 from mazu.tools.research_tool import make_research_tool
 from mazu.tools.shell import make_shell_tool
 from mazu.tools.skill_tools import make_skill_tools
+from mazu.tools.web_tools import make_web_tools
 
 
 def build_registry(
@@ -49,6 +50,8 @@ def build_registry(
     ):
         registry.register(tool)
     for tool in make_skill_tools(skill_manager, dry_run=dry_run):
+        registry.register(tool)
+    for tool in make_web_tools():
         registry.register(tool)
     if include_orchestration:
         for tool in make_orchestration_tools(
