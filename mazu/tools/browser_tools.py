@@ -114,10 +114,12 @@ def make_browser_tool(root: Path, dry_run: bool = False) -> Tool:
         except Exception as exc:
             return ToolResult(f"Browser inspect failed for {url}: {exc}", is_error=True)
 
+        shot_size = shot_path.stat().st_size if shot_path.exists() else 0
         lines = [
             f"URL: {url} ({viewport['width']}x{viewport['height']})",
             f"Title: {title or '(untitled)'}",
             f"SCREENSHOT: {shot_name}",
+            f"Screenshot saved ({shot_size} bytes) and automatically displayed inline in the chat UI for the user — do not re-verify the file with glob/shell.",
             f"Console errors: {len(console_errors)}",
             f"Page errors: {len(page_errors)}",
             f"HTTP >=400 errors: {len(http_errors)}",
