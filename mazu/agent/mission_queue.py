@@ -125,6 +125,14 @@ class MissionQueueStore:
         )
         self.conn.commit()
 
+    def mark_reverted(self, mission_id: int) -> bool:
+        cur = self.conn.execute(
+            "UPDATE missions SET status = 'reverted', finished_at = ? WHERE id = ? AND status != 'running'",
+            (_now(), mission_id),
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
+
     def delete_mission(self, mission_id: int) -> bool:
         cur = self.conn.execute(
             "DELETE FROM missions WHERE id = ? AND status != 'running'", (mission_id,)
