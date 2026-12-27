@@ -49,29 +49,13 @@ def make_skill_tools(manager: SkillManager, dry_run: bool = False) -> list[Tool]
     return [
         Tool(
             name="save_skill",
-            description=(
-                "Save a reusable Python function as a named local skill, so a similar task in "
-                "the future can be solved by running it directly instead of re-deriving the "
-                "logic from scratch. Use this after solving a non-trivial, generally-applicable "
-                "problem (e.g. a specific parsing routine, a repeatable check, a data "
-                "transformation) — not for one-off or trivial logic. `code` must define "
-                "exactly one function: `def run(args: dict) -> str:`."
-            ),
+            description="Save a reusable Python skill defining `def run(args: dict) -> str:`.",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "Unique identifier, e.g. 'parse_apache_log'",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "What it does and when to use it",
-                    },
-                    "code": {
-                        "type": "string",
-                        "description": "Python source defining `def run(args: dict) -> str:`",
-                    },
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "code": {"type": "string"},
                     "tags": {"type": "string"},
                 },
                 "required": ["name", "description", "code"],
@@ -80,21 +64,18 @@ def make_skill_tools(manager: SkillManager, dry_run: bool = False) -> list[Tool]
         ),
         Tool(
             name="list_skills",
-            description="List all locally saved skills available for this project.",
+            description="List saved local skills.",
             input_schema={"type": "object", "properties": {}},
             handler=list_skills,
         ),
         Tool(
             name="run_skill",
-            description="Execute a previously saved skill by name with the given arguments.",
+            description="Run a saved skill by name with args.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "args": {
-                        "type": "object",
-                        "description": "Arguments passed to the skill's run(args) function",
-                    },
+                    "args": {"type": "object"},
                 },
                 "required": ["name"],
             },

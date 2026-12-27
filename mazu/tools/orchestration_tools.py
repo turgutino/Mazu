@@ -201,39 +201,30 @@ def make_orchestration_tools(
     return [
         Tool(
             name="create_checkpoint",
-            description=(
-                "Create a git-backed snapshot of the current project files and memory before "
-                "a risky or large change so you can cleanly roll back if needed."
-            ),
+            description="Snapshot project files and memory before a risky change.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "summary": {"type": "string", "description": "Short label for this checkpoint"},
-                },
+                "properties": {"summary": {"type": "string"}},
             },
             handler=create_checkpoint,
             destructive=False,
         ),
         Tool(
             name="list_checkpoints",
-            description="List recent saved checkpoints for this project.",
+            description="List saved checkpoints.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-                },
+                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
             },
             handler=list_checkpoints,
             destructive=False,
         ),
         Tool(
             name="rollback_checkpoint",
-            description="Restore project files, memory, and skills to a previous checkpoint ID.",
+            description="Restore files, memory, and skills to a checkpoint ID.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "checkpoint_id": {"type": "string", "description": "Checkpoint ID, e.g. 'cp_000003'"},
-                },
+                "properties": {"checkpoint_id": {"type": "string"}},
                 "required": ["checkpoint_id"],
             },
             handler=rollback_checkpoint,
@@ -241,39 +232,22 @@ def make_orchestration_tools(
         ),
         Tool(
             name="verify_project",
-            description=(
-                "Run the project's test/verification command (auto-detected if `command` is omitted) "
-                "and return pass/fail status with trimmed output. Use this after code edits to "
-                "verify your changes actually pass tests."
-            ),
+            description="Run project tests (auto-detected if command omitted) and return pass/fail output.",
             input_schema={
                 "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "Optional explicit test command; omit to auto-detect",
-                    },
-                },
+                "properties": {"command": {"type": "string"}},
             },
             handler=verify_project,
             destructive=False,
         ),
         Tool(
             name="ask_council",
-            description=(
-                "Consult multiple AI models independently (read-only) on a tough architecture, "
-                "design, or debugging question and return a synthesized recommendation. "
-                "Incurs extra multi-model API calls; use for genuinely hard tradeoffs or when asked."
-            ),
+            description="Consult multiple AI models (read-only) on a tough design/debug tradeoff. Extra API cost.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "question": {"type": "string"},
-                    "models": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Optional list of provider:model strings",
-                    },
+                    "models": {"type": "array", "items": {"type": "string"}},
                     "lead_model": {"type": "string"},
                     "max_cost": {"type": "number"},
                 },
@@ -284,11 +258,7 @@ def make_orchestration_tools(
         ),
         Tool(
             name="explore_approaches",
-            description=(
-                "Run parallel autonomous approaches in isolated git worktrees, evaluate each with "
-                "tests, and return a ranked comparison report. Expensive (Nx API cost); use for "
-                "tricky problems where comparing multiple implementations in parallel is worthwhile."
-            ),
+            description="Run parallel implementations in isolated git worktrees, test, and rank them. Expensive (Nx cost).",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -305,10 +275,7 @@ def make_orchestration_tools(
         ),
         Tool(
             name="run_curator",
-            description=(
-                "Run Mazu's background Curator maintenance pass to clean up stale/duplicate "
-                "memories and repair broken skills."
-            ),
+            description="Run Curator to clean stale/duplicate memories and repair broken skills.",
             input_schema={
                 "type": "object",
                 "properties": {

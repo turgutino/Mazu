@@ -166,6 +166,62 @@ def make_research_tool(
     max_rounds: int = DEFAULT_RESEARCH_MAX_ROUNDS,
 ) -> Tool:
     def research_codebase(input: dict) -> ToolResult:
+        raw_tasks = input.get("tasks")
+        if raw_tasks is not None:
+            if not isinstance(raw_tasks, list) or not raw_tasks:
+                return ToolResult("tasks must be a non-empty list of {question, path?} objects", is_error=True)
+            if len(raw_tasks) > _MAX_PARALLEL_RESEARCH_TASKS:
+                return ToolResult(
+                    f"At most {_MAX_PARALLEL_RESEARCH_TASKS} parallel research tasks are allowed per call "
+                    f"(got {len(raw_tasks)}).",
+                    is_error=True,
+                )
+            normalized: list[tuple[str, str]] = []
+            for idx, item in enumerate(raw_tasks, start=1):
+                if not isinstance(item, dict):
+                    return ToolResult(f"tasks[{idx}] must be an object with 'question'", is_error=True)
+                q = (item.get("question") or "").strip()
+                if not q:
+                    return ToolResult(f"tasks[{idx}].question must be non-empty", is_error=True)
+                rel = (item.get("path") or ".").strip() or "."
+                try:
+                    target = _safe_path(root, rel)
+                except ValueError as e:
+                    return ToolResult(f"tasks[{idx}]: {e}", is_error=True)
+                if not target.exists():
+                    return ToolResult(f"tasks[{idx}]: Path not found: {rel}", is_error=True)
+                normalized.append((q, rel))
+
+            if dry_run:
+                bullets = "\n".join(f"- [{rel}] {q}" for q, rel in normalized)
+                return ToolResult(
+                    f"[dry-run] Would run {len(normalized)} parallel read-only research sub-agents:\n{bullets}"
+                )
+
+            with ThreadPoolExecutor(max_workers=len(normalized)) as pool:
+                futures = [
+                    pool.submit(_run_single_research, root, q, rel, model, max_rounds)
+                    for q, rel in normalized
+                ]
+                outcomes = [f.result() for f in futures]
+
+            sections: list[str] = []
+            all_failed = True
+            sub_model_label = ""
+            for idx, ((q, rel), (ok, sub_model, summary, usage_entries)) in enumerate(
+                zip(normalized, outcomes), start=1
+            ):
+                _flush_usage(usage_store, session_id, usage_entries)
+                if sub_model and not sub_model_label:
+                    sub_model_label = sub_model
+                if ok:
+                    all_failed = False
+                    sections.append(f"### Task {idx} [{rel}]: {q}\n{summary}")
+                else:
+                    sections.append(f"### Task {idx} [{rel}]: {q}\n[error] {summary}")
+            header = f"[parallel_research ({len(normalized)} sub-agents, {sub_model_label or _research_model(model)})]"
+            return ToolResult(header + "\n\n" + "\n\n".join(sections), is_error=all_failed)
+
         question = (input.get("question") or "").strip()
         if not question:
             return ToolResult("question must be a non-empty string", is_error=True)
@@ -193,24 +249,25 @@ def make_research_tool(
     return Tool(
         name="research_codebase",
         description=(
-            "Delegate a broad, read-only multi-file investigation to an isolated cheap-model "
-            "research sub-agent (returns a concise summary with file paths and line numbers "
-            "without filling the main conversation context). Use this for broad exploration "
-            "across many files; use search_files/read_file directly for quick targeted lookups."
+            "Run 1 read-only cheap-model sub-agent (question + optional path) or up to 4 in "
+            "parallel (tasks=[{question, path?}]) to investigate broad multi-file questions "
+            "without bloating main context."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "question": {
-                    "type": "string",
-                    "description": "Specific question to investigate across the codebase",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Optional relative subdirectory to scope the search (default: '.')",
+                "question": {"type": "string"},
+                "path": {"type": "string"},
+                "tasks": {
+                    "type": "array",
+                    "maxItems": _MAX_PARALLEL_RESEARCH_TASKS,
+                    "items": {
+                        "type": "object",
+                        "properties": {"question": {"type": "string"}, "path": {"type": "string"}},
+                        "required": ["question"],
+                    },
                 },
             },
-            "required": ["question"],
         },
         handler=research_codebase,
         destructive=False,

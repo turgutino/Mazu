@@ -431,18 +431,12 @@ def make_web_tools() -> list[Tool]:
     return [
         Tool(
             name="web_search",
-            description=(
-                "Search the public web for up-to-date documentation, library APIs, error messages, "
-                "or current facts. Returns a list of titles, URLs, and snippets. Read-only."
-            ),
+            description="Search the public web for docs, APIs, or errors (read-only).",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Search query."},
-                    "max_results": {
-                        "type": "integer",
-                        "description": "Maximum results to return (1-10, default 5).",
-                    },
+                    "query": {"type": "string"},
+                    "max_results": {"type": "integer"},
                 },
                 "required": ["query"],
             },
@@ -451,18 +445,12 @@ def make_web_tools() -> list[Tool]:
         ),
         Tool(
             name="fetch_url",
-            description=(
-                "Fetch a public http(s) webpage, documentation page, or raw text/JSON URL and return "
-                "its cleaned readable text. Read-only; blocks local/private network addresses."
-            ),
+            description="Fetch a public http(s) page or text/JSON URL and extract readable text (read-only).",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "Full http:// or https:// URL to fetch."},
-                    "max_chars": {
-                        "type": "integer",
-                        "description": "Maximum characters to return (500-24000, default 12000).",
-                    },
+                    "url": {"type": "string"},
+                    "max_chars": {"type": "integer"},
                 },
                 "required": ["url"],
             },

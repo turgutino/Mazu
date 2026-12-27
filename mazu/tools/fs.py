@@ -445,11 +445,7 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
     return [
         Tool(
             name="read_file",
-            description=(
-                "Read a file's contents with line numbers. For large files, pass "
-                "start_line and end_line (1-indexed, inclusive) to read specific ranges "
-                "without filling context."
-            ),
+            description="Read a file with line numbers (use start_line/end_line for large files).",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -463,7 +459,7 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         ),
         Tool(
             name="write_file",
-            description="Create or overwrite a file with the given content.",
+            description="Create or overwrite a file.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -477,11 +473,7 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         ),
         Tool(
             name="edit_file",
-            description=(
-                "Replace an exact, unique occurrence of old_str with new_str in a file, "
-                "or pass edits=[{old_str, new_str}, ...] to apply multiple atomic edits in one call. "
-                "Automatically validates Python syntax before writing .py files."
-            ),
+            description="Replace unique old_str with new_str, or pass edits=[{old_str, new_str}] atomically. Validates .py syntax.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -507,11 +499,7 @@ def make_fs_tools(root: Path, dry_run: bool = False) -> list[Tool]:
         ),
         Tool(
             name="code_outline",
-            description=(
-                "Return a compact structural outline (classes, methods, functions, and exact "
-                "line ranges) of a source file without reading the whole file into context. "
-                "Uses Python AST for .py files and a fast parser for JS/TS/Go/Rust."
-            ),
+            description="List classes/functions with line ranges (Python AST + JS/TS/Go/Rust).",
             input_schema={
                 "type": "object",
                 "properties": {"path": {"type": "string"}},

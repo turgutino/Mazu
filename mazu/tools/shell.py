@@ -393,17 +393,8 @@ def make_shell_tool(root: Path, timeout: int = 60, dry_run: bool = False) -> Too
     return Tool(
         name="run_shell",
         description=(
-            "Run a shell command in the project root and return its stdout/stderr/exit code. "
-            f"Commands execute via {_SHELL_LABEL} — use syntax native to that shell, not "
-            "another OS's. For example, on Windows cmd.exe, `mkdir` already creates "
-            "intermediate directories on its own and does not understand a Unix-style `-p` "
-            "flag; passing one silently creates a stray directory literally named `-p` "
-            "instead of raising an error, so don't assume Unix flags work here. "
-            "This waits for the command to finish (or times out) before returning -- it "
-            "cannot be used to start a dev server or any other long-running process that "
-            "never exits on its own (e.g. `flask run`, `npm run dev`, `python app.py` "
-            "calling `app.run()`); ask the user to start those themselves in their own "
-            "terminal instead."
+            f"Run a shell command via {_SHELL_LABEL} in the project root (native syntax only; "
+            "no long-running dev servers that never exit)."
         ),
         input_schema={
             "type": "object",

@@ -223,47 +223,21 @@ def make_memory_tools(
         Tool(
             name="remember",
             description=(
-                "Store a durable fact, decision, coding convention, or lesson-learned that "
-                "should persist across sessions and be recalled automatically in future work "
-                "on this project. Use this proactively when you make an architectural "
-                "decision, discover a project-specific convention, identify a mistake or "
-                "gotcha to avoid, or complete/fail a notable task. Use category "
-                "'user_preference' specifically for durable facts about the person you're "
-                "working with (their name, preferred language, experience level, general "
-                "working style) — those are stored globally and recalled in every project, "
-                "not just this one."
+                "Save a durable project decision, convention, fact, or mistake across sessions. "
+                "Use category='user_preference' for global user preferences across all projects."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "category": {"type": "string", "enum": CATEGORIES},
-                    "title": {"type": "string", "description": "One-line summary"},
-                    "body": {
-                        "type": "string",
-                        "description": "Full detail — the why, not just the what",
-                    },
-                    "tags": {
-                        "type": "string",
-                        "description": "Comma-separated tags, e.g. 'auth,api'",
-                    },
-                    "supersedes_id": {
-                        "type": "integer",
-                        "description": (
-                            "If this replaces an earlier memory you already know about "
-                            "(e.g. shown in Project Memory or from recall) — a decision that "
-                            "changed, a convention that was updated — provide that memory's "
-                            "id here so it gets retired instead of left active alongside the "
-                            "new one."
-                        ),
-                    },
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "tags": {"type": "string"},
+                    "supersedes_id": {"type": "integer", "description": "ID of older memory to replace"},
                     "file_paths": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": (
-                            "Optional relative file paths this memory describes (e.g. "
-                            "['mazu/agent/loop.py']). Mazu tracks these against git so "
-                            "future sessions flag the memory if those files later change."
-                        ),
+                        "description": "Related relative file paths for staleness tracking",
                     },
                 },
                 "required": ["category", "title", "body"],
@@ -272,11 +246,7 @@ def make_memory_tools(
         ),
         Tool(
             name="recall",
-            description=(
-                "Search project memory for facts, decisions, conventions, or past mistakes "
-                "related to a query. Use this when you need something specific that may not "
-                "have been auto-loaded at session start."
-            ),
+            description="Search saved project memories by query and optional category.",
             input_schema={
                 "type": "object",
                 "properties": {
