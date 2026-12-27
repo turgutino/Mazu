@@ -95,6 +95,26 @@ def test_web_search_parses_ddg_html_and_unwraps_urls(monkeypatch):
     assert "URL: https://flask.palletsprojects.com/" in res.content
 
 
+def test_web_search_falls_back_to_lite_and_wikipedia(monkeypatch):
+    def _fake_get(url, timeout=12.0):
+        if "html.duckduckgo.com" in url:
+            return url, "text/html", "<html><body>empty</body></html>"
+        if "lite.duckduckgo.com" in url:
+            return url, "text/html", "<html><body>empty</body></html>"
+        return (
+            url,
+            "application/json",
+            '["Python", ["Python (programming language)"], ["High-level language."], ["https://en.wikipedia.org/wiki/Python"]]',
+        )
+
+    monkeypatch.setattr(web_tools, "_http_get_text", _fake_get)
+    tools = {t.name: t for t in web_tools.make_web_tools()}
+    res = tools["web_search"].handler({"query": "Python"})
+    assert res.is_error is False
+    assert "Python (programming language)" in res.content
+    assert "https://en.wikipedia.org/wiki/Python" in res.content
+
+
 def test_fetch_url_extracts_html_and_truncates(monkeypatch):
     long_body = "<html><head><title>API Ref</title></head><body><p>" + ("hello " * 300) + "</p></body></html>"
     monkeypatch.setattr(

@@ -17,6 +17,7 @@ from __future__ import annotations
 import html
 from html.parser import HTMLParser
 import ipaddress
+import json
 import re
 import socket
 from urllib.error import HTTPError, URLError
@@ -34,6 +35,8 @@ _MAX_DOWNLOAD_BYTES = 512 * 1024
 _DEFAULT_MAX_CHARS = 12_000
 _HARD_MAX_CHARS = 24_000
 _DDG_HTML_URL = "https://html.duckduckgo.com/html/?q="
+_DDG_LITE_URL = "https://lite.duckduckgo.com/lite/?q="
+_WIKI_OPENSEARCH_URL = "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&limit={limit}&search={query}"
 
 _BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 # RFC 2544 (198.18.0.0/15) and RFC 5180 (2001:2::/48) are used by TUN VPNs
@@ -283,6 +286,72 @@ def _parse_ddg_results(raw_html: str, max_results: int) -> list[dict[str, str]]:
     return parser.results[:max_results]
 
 
+class _DDGLiteParser(HTMLParser):
+    """Parses DuckDuckGo Lite HTML results (`result-link` + `result-snippet`)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._in_link = False
+        self._in_snippet = False
+        self._cur_title: list[str] = []
+        self._cur_href: str = ""
+        self._cur_snippet: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        attr_map = dict(attrs)
+        cls = attr_map.get("class", "")
+        if tag == "a" and "result-link" in cls:
+            self._in_link = True
+            self._cur_title = []
+            self._cur_href = _unwrap_ddg_href(attr_map.get("href", ""))
+        elif tag == "td" and "result-snippet" in cls:
+            self._in_snippet = True
+            self._cur_snippet = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._in_link:
+            self._in_link = False
+            title = re.sub(r"\s+", " ", "".join(self._cur_title)).strip()
+            if title and self._cur_href:
+                self.results.append({"title": title, "url": self._cur_href, "snippet": ""})
+        elif tag == "td" and self._in_snippet:
+            self._in_snippet = False
+            snippet = re.sub(r"\s+", " ", "".join(self._cur_snippet)).strip()
+            if snippet and self.results and not self.results[-1]["snippet"]:
+                self.results[-1]["snippet"] = snippet
+
+    def handle_data(self, data: str) -> None:
+        if self._in_link:
+            self._cur_title.append(data)
+        elif self._in_snippet:
+            self._cur_snippet.append(data)
+
+
+def _parse_ddg_lite_results(raw_html: str, max_results: int) -> list[dict[str, str]]:
+    parser = _DDGLiteParser()
+    parser.feed(raw_html)
+    parser.close()
+    return parser.results[:max_results]
+
+
+def _parse_wiki_opensearch(raw_json: str, max_results: int) -> list[dict[str, str]]:
+    try:
+        data = json.loads(raw_json)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list) or len(data) < 4:
+        return []
+    titles, descriptions, urls = data[1], data[2], data[3]
+    out: list[dict[str, str]] = []
+    for title, desc, url in zip(titles, descriptions, urls):
+        if title and url:
+            out.append({"title": str(title), "url": str(url), "snippet": str(desc or "")})
+        if len(out) >= max_results:
+            break
+    return out
+
+
 def make_web_tools() -> list[Tool]:
     """Creates read-only `web_search` and `fetch_url` tools."""
 
@@ -296,14 +365,28 @@ def make_web_tools() -> list[Tool]:
             max_results = 5
         max_results = max(1, min(10, max_results))
 
-        search_url = f"{_DDG_HTML_URL}{quote_plus(query)}"
-        try:
-            _, _, body = _http_get_text(search_url)
-        except (ValueError, HTTPError, URLError, TimeoutError, OSError) as exc:
-            return ToolResult(f"Web search failed: {exc}", is_error=True)
+        results: list[dict[str, str]] = []
+        last_error: str | None = None
 
-        results = _parse_ddg_results(body, max_results)
+        # Primary: DuckDuckGo HTML, fallback 1: DuckDuckGo Lite, fallback 2: Wikipedia OpenSearch JSON.
+        attempts = [
+            (f"{_DDG_HTML_URL}{quote_plus(query)}", _parse_ddg_results),
+            (f"{_DDG_LITE_URL}{quote_plus(query)}", _parse_ddg_lite_results),
+            (_WIKI_OPENSEARCH_URL.format(limit=max_results, query=quote_plus(query)), _parse_wiki_opensearch),
+        ]
+        for search_url, parser_fn in attempts:
+            try:
+                _, _, body = _http_get_text(search_url)
+            except (ValueError, HTTPError, URLError, TimeoutError, OSError) as exc:
+                last_error = str(exc)
+                continue
+            results = parser_fn(body, max_results)
+            if results:
+                break
+
         if not results:
+            if last_error:
+                return ToolResult(f"Web search failed: {last_error}", is_error=True)
             return ToolResult(f"No web results found for: {query}")
 
         lines = [f"Web search results for '{query}':"]
