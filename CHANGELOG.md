@@ -2,6 +2,29 @@
 
 All notable changes to Mazu are documented here, newest first. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); Mazu doesn't yet promise strict semver (see [ROADMAP.md](ROADMAP.md) for what "1.0" would mean) — treat version bumps as "a meaningful batch of work shipped," not a compatibility contract.
 
+## 0.26.0 — Mission / Goal Engine, Browser Eye, Web Tools, SQLite Mini-KG & -51% Token Slim-Down (2026-12-27)
+
+- **Mission / Goal Engine & Autonomous Queue:**
+  - Added `update_mission_plan` (live structured Task Tree saved to `.mazu/mission_state.json`, zero API cost), `review_changes` (independent cheap-tier adversarial Critic auditing uncommitted git diffs with `VERDICT: PASS|NEEDS_FIX` and `critic` usage logging), and zero-API `collect_delivery_summary`.
+  - Added `mazu/agent/mission_queue.py` (`MissionQueueStore` in `.mazu/mission_queue.db` + `MissionQueueRunner`) to execute queued goals sequentially in the background with pre-mission git checkpoints, Verify-and-Heal, live stdout log streaming, and `mark_reverted()` rollback tracking.
+- **Playwright Browser Eye & Read-Only Web Tools:**
+  - Added `browser_inspect` (`mazu/tools/browser_tools.py`): launches headless Chromium (desktop/mobile viewports, `click`/`fill`/`wait`), collects JS console errors, uncaught page exceptions, and HTTP >=400 errors, and saves PNG screenshots under `.mazu/screenshots/` (gracefully degrades if Playwright is not installed).
+  - Added read-only `web_search` (DuckDuckGo HTML with DuckDuckGo Lite + Wikipedia OpenSearch fallbacks) and `fetch_url` (HTML-to-text extractor, 512KB/12s bounds, strict SSRF/private-IP/redirect guard with TUN VPN fake-ip DNS compatibility).
+- **Verify-and-Heal, Plan Mode & Unified Orchestration:**
+  - Added Verify-and-Heal in `mazu run` (`--verify`, `--test-command`, `--rollback-on-fail`) with pre-run baseline checkpoints, self-healing retries (up to 3), and post-rollback `mistake` memory persistence.
+  - Added read-only **Plan Mode** (`/plan` in `mazu chat`, `ToolRegistry.read_only_schemas()`, execution-layer blocking of destructive tools).
+  - Unified Checkpoints (`create_checkpoint`, `list_checkpoints`, `rollback_checkpoint`), Verification (`verify_project`), Council (`ask_council`), Explore (`explore_approaches`), and Curator (`run_curator`) directly as agent tools (`mazu/tools/orchestration_tools.py`, excluded from inner `explore` branches to prevent recursion).
+- **Code Intelligence, Hardening & Cost Optimization (-51% Startup Overhead):**
+  - Added AST-powered `code_outline` (Python `ast` + JS/TS/Go/Rust parser), atomic multi-edit (`edits: [...]`) + pre-write Python `SyntaxError` guard in `edit_file`, read-only `search_files` (grep), bounded `read_file` (250 lines / 16KB) & `glob_files`, and `ToolLoopGuard` (25-round cap, 3-repeat error guard, 16KB head/tail `truncate_tool_output`).
+  - Added unified `research_codebase` supporting 1 or up to 4 concurrent read-only cheap-tier sub-agents (`tasks=[...]`) via `ThreadPoolExecutor` with thread-safe caller-side SQLite usage flushing.
+  - Slimmed base system prompt (`prompts.py`) and tool schemas (`-39.5%` schema tokens; `-51%` combined fixed startup overhead), capped proactive compaction at `64,000` tokens, and added zero-API **Live Workspace Snapshot** (`mazu/agent/workspace_snapshot.py`).
+- **Code-Grounded Memory & Zero-API SQLite Mini-KG:**
+  - Added additive `file_paths` and `git_commit` columns to `MemoryStore` with automatic path+commit linking in `remember` and zero-API `[stale: <file> changed|deleted]` warnings in `retrieval.py`.
+  - Added self-cleaning `memory_edges` table (`shares_file`, `supersedes`) with active-only 1-hop graph expansion (`[linked]`) strictly within `CONTEXT_CHAR_BUDGET` (`$0` extra API cost).
+- **DeepSeek V4 & Safety/Reliability Hardening:**
+  - Added real `reasoning_effort` + `reasoning_content` echo on tool-call turns, DeepSeek V4 pricing (Peak/Off-Peak/cache), `DeepSeekProvider.get_balance()`, and 1M context window entries (`deepseek-flash`, `deepseek-v4-pro`).
+  - Hardened shell denylist backstop, `run_skill` confirmation gate in `mazu run`, `SkillManager` path-traversal & pre-write `compile()` checks + live outcome counters, Curator credential cache isolation, interrupted checkpoint restore auto-recovery + `fork()` lock, and UTC `UsageStore` timestamps + `clear()`.
+
 ## Unreleased
 
 - **Added `mazu bench run --workers N`** to run trials in parallel (trials are independent, so only wall-clock time changes; results are still appended one line per trial and the run stays resumable).

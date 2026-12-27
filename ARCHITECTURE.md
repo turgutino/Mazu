@@ -14,16 +14,18 @@ mazu/
 ├── banner.py           startup banner
 │
 ├── agent/
-│   ├── loop.py             interactive chat REPL: streaming, /checkpoint /rollback /compact /auto, --max-cost
-│   ├── autonomous.py       unattended `mazu run`: step loop, circuit breaker, cost limit, compaction, dry-run, resume/fork
-│   ├── explore.py          `mazu explore`: N branches on isolated git worktrees, ranking by tests/cost
-│   ├── council.py          `mazu council`: parallel read-only advisory round + lead synthesis; thread-safe shared cost cap
-│   ├── compaction.py       summarizes the oldest part of a long conversation to stay inside the context budget
-│   ├── context.py          assembles the system prompt: base prompt + global memory + project memory + skills
-│   ├── prompts.py          the base system prompt (including Mazu's own identity disclosure)
-│   ├── session.py          end-of-session / mid-compaction memory extraction and insertion
-│   ├── registry_factory.py builds the tool registry shared by chat, run, council and explore
-│   └── interaction.py      safe_confirm(): EOF/interrupt-safe y/N prompts
+│   ├── loop.py               interactive chat REPL: streaming, /plan /checkpoint /rollback /compact /auto, --max-cost
+│   ├── autonomous.py         unattended `mazu run`: step loop, Verify-and-Heal (--verify/--rollback-on-fail), ToolLoopGuard, cost limit, compaction, dry-run, resume/fork
+│   ├── mission_queue.py      unattended background MissionQueueStore (.mazu/mission_queue.db) + MissionQueueRunner (pre-mission checkpoints, live stdout log, revert)
+│   ├── explore.py            `mazu explore`: N branches on isolated git worktrees, ranking by tests/cost
+│   ├── council.py            `mazu council`: parallel read-only advisory round + lead synthesis; thread-safe shared cost cap
+│   ├── compaction.py         model-aware proactive compaction (capped at 64k tokens) with system-prompt token accounting
+│   ├── context.py            assembles the system prompt: base prompt + live workspace snapshot + global/project memory + skills
+│   ├── workspace_snapshot.py zero-API live repo snapshot (git branch, dirty files, top-level tree, detected test command)
+│   ├── prompts.py            slim base system prompt + PLAN_MODE_NOTE
+│   ├── session.py            end-of-session / mid-compaction memory extraction and insertion
+│   ├── registry_factory.py   builds the shared tool registry (read-only + destructive + orchestration + mission + browser tools)
+│   └── interaction.py        safe_confirm(): EOF/interrupt-safe y/N prompts
 │
 ├── llm/
 │   ├── client.py           the single seam every model call goes through (run_turn / run_turn_stream / run_forced_tool)
@@ -36,8 +38,8 @@ mazu/
 │   └── types.py            AgentResponse and related types
 │
 ├── memory/
-│   ├── store.py            SQLite memory store (one class backs both the project and the global store)
-│   ├── retrieval.py        BM25 ranking (+ optional semantic blend), pinned/mistake floor, context-block rendering
+│   ├── store.py            SQLite memory store (project + global) with Code-Grounded `file_paths`/`git_commit` and zero-API Mini-KG `memory_edges`
+│   ├── retrieval.py        BM25 (+ optional semantic blend), 1-hop active graph expansion (`[linked]`), `[stale]` git file checks, pinned/mistake floor, budgeted rendering
 │   ├── bm25.py             pure-Python Okapi BM25, no dependencies
 │   ├── embeddings.py       optional semantic layer (opt-in via MAZU_SEMANTIC_MEMORY)
 │   ├── extraction.py       the cheap-model extraction prompt (at most 5 memories per call)
@@ -53,12 +55,17 @@ mazu/
 │   ├── lock.py             cross-process file lock (filelock) around index updates and git calls
 │   └── worktree.py         git worktree lifecycle for `mazu explore`
 │
-├── tools/                  what the model can call
-│   ├── fs.py               read_file, write_file, edit_file (atomic temp-then-replace), list_dir, glob_files; root-confined
+├── tools/                  what the model can call (26 registered tools; 16 read-only in Plan Mode)
+│   ├── fs.py               read_file (bounded), write_file, edit_file (atomic multi-edit + Python syntax guard), code_outline (AST + JS/TS/Go/Rust), search_files, list_dir, glob_files
 │   ├── shell.py            run_shell, the denylist, the allowlist check, long-running-server detection
-│   ├── memory_tools.py     remember, recall
+│   ├── memory_tools.py     remember (auto file/commit grounding), recall
 │   ├── skill_tools.py      save_skill, list_skills, run_skill
-│   ├── registry.py, base.py
+│   ├── research_tool.py    research_codebase (1 or up to 4 parallel cheap-tier read-only sub-agents)
+│   ├── web_tools.py        web_search (DDG HTML/Lite + Wikipedia fallback) and fetch_url (SSRF/redirect guard)
+│   ├── browser_tools.py    browser_inspect (Playwright headless Chromium: actions, console/page/HTTP errors, PNG screenshots)
+│   ├── mission_tools.py    update_mission_plan (Task Tree), review_changes (independent Critic), collect_delivery_summary
+│   ├── orchestration_tools.py  create/list/rollback_checkpoint, verify_project, ask_council, explore_approaches, run_curator
+│   ├── registry.py, base.py    ToolRegistry (`read_only_schemas()`), ToolLoopGuard, truncate_tool_output
 │
 ├── skills/manager.py       save / list / run / archive local skill functions (subprocess, args via stdin)
 ├── runs/                   run bookkeeping (store.py), router suggestions from explore history (router.py),
@@ -77,7 +84,7 @@ bench/                      benchmark suite builders (outside the package): mazu
 
 ## Where state lives
 
-Project-scoped, inside `<project>/.mazu/` (gitignored): `memory.db`, `action_log.db`, `runs.db`, `chat_history.db`, `belief_shadow.db`, `curator.db`, `skills/`, `checkpoints/` (index plus one folder per checkpoint).
+Project-scoped, inside `<project>/.mazu/` (gitignored): `memory.db` (including `memory_edges`), `action_log.db`, `runs.db`, `chat_history.db`, `mission_queue.db`, `mission_state.json`, `screenshots/`, `belief_shadow.db`, `curator.db`, `skills/`, `checkpoints/` (index plus one folder per checkpoint).
 Global, inside `~/.mazu/`: `config.toml`, `global_memory.db` (user-preference facts), `usage.db` (spend across all projects).
 
 ## The provider seam

@@ -12,11 +12,13 @@ This is a solo-maintained open-source project, not a funded security team. You s
 
 ## What Mazu does and does not protect against
 
-Mazu runs on your own machine: the agent loop, tool execution, memory database, skill library, and checkpoints are all local. The only network traffic it generates is the model API call to the provider you configured, plus one cheap end-of-session call to that same provider for memory extraction. An agent that can edit files and run commands can do damage, and Mazu's protections are partial. Read this section before running it unattended.
+Mazu runs on your own machine: the agent loop, tool execution, memory database, skill library, and checkpoints are all local. Outbound network traffic consists of model API calls to the provider you configured (plus one cheap end-of-session call for memory extraction), explicit read-only `web_search`/`fetch_url` calls (public `http`/`https` only), and explicit `browser_inspect` checks when invoked. An agent that can edit files and run commands can do damage, and Mazu's protections are partial. Read this section before running it unattended.
 
 **What exists:**
 
-- **File tools** (`mazu/tools/fs.py`) are confined to the project root, including through symlinks.
+- **File tools** (`mazu/tools/fs.py`) are confined to the project root, including through symlinks. `edit_file` validates Python syntax (`ast.parse`) before writing `.py` files so valid files are not corrupted.
+- **Web SSRF guard** (`mazu/tools/web_tools.py`): `web_search` and `fetch_url` restrict schemes to `http`/`https`, reject `localhost`/`.local`/`.internal` and private/loopback/link-local/metadata IPs (including on every HTTP redirect), and enforce 512 KB / 12s download bounds. `browser_inspect` (`mazu/tools/browser_tools.py`) intentionally allows `127.0.0.1`/`localhost` so Mazu can visually inspect local dev servers in headless Chromium.
+- **Plan Mode** (`/plan` or read-only mode in `mazu-web`) removes destructive tools from schemas and blocks destructive calls at the execution layer.
 - **Confirmation.** In `mazu chat`, every destructive tool call (file writes and edits, shell commands, running a skill) asks first unless you enable auto-approve. In `mazu run`, `run_shell` and `run_skill` ask unless `--allow-shell` is passed.
 - **A shell denylist** (`mazu/tools/shell.py`) blocks `rm -rf /`, broad-target recursive deletes (`.`, `..`, `*`, `~`, `$HOME`, drive roots across POSIX/cmd/PowerShell), deletes targeting system directories, forced `git clean`, `git push --force`, paths under `.ssh/`, `sudo`, and `format X:`.
 - **`--shell-allowlist`**, opt-in, restricts commands to ones that start with a listed program name.
