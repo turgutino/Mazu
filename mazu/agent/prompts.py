@@ -122,6 +122,14 @@ PROTECT_TESTS_NOTE = (
     "that test's expectation is itself the bug, and say so in your final message."
 )
 
+PLAN_MODE_NOTE = (
+    "[PLAN MODE ACTIVE — READ-ONLY] Do NOT attempt to edit files, write files, save skills, "
+    "or run shell commands. Use only read-only inspection tools (read_file, search_files, "
+    "list_dir, glob_files, recall, list_skills) to research the codebase, then present a clear, "
+    "concise step-by-step plan listing the exact files and changes you propose, and wait for "
+    "the user to approve or exit Plan mode."
+)
+
 
 def build_base_system_prompt() -> str:
     """Re-built on every call (not a frozen module-level constant) so it always

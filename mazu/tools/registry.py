@@ -15,3 +15,10 @@ class ToolRegistry:
 
     def schemas(self) -> list[dict]:
         return [tool.to_schema() for tool in self._tools.values()]
+
+    def read_only_schemas(self) -> list[dict]:
+        return [
+            tool.to_schema()
+            for tool in self._tools.values()
+            if not tool.destructive and tool.name != "save_skill"
+        ]

@@ -11,6 +11,7 @@ from mazu.agent.compaction import (
 )
 from mazu.agent.context import build_system_prompt
 from mazu.agent.interaction import safe_confirm
+from mazu.agent.prompts import PLAN_MODE_NOTE
 from mazu.agent.session import finalize_session
 from mazu.banner import print_banner
 from mazu.chat.store import ChatStore
@@ -76,6 +77,7 @@ def run_chat_loop(
     belief_log: BeliefShadowLogStore | None = None,
     auto_approve: bool = False,
     max_cost: float | None = None,
+    plan_mode: bool = False,
 ) -> None:
     messages: list[dict] = list(resumed_messages) if resumed_messages else []
     # Left None even when resuming: the first new user input still needs its own
@@ -98,6 +100,7 @@ def run_chat_loop(
     # new value -- a bare local `auto_approve` reassignment wouldn't be visible to
     # the closure-free call below without threading a return value back out.
     auto_approve_flag = [auto_approve]
+    plan_mode_flag = [plan_mode]
 
     print_banner()
     provider_name, model_name = _split_model(model or default_model())
@@ -114,7 +117,7 @@ def run_chat_loop(
     elif max_cost is not None:
         print(f"[cost] chat session limit: ${max_cost:.4f} (estimated)")
     print(
-        "chat — type your task. Commands: /checkpoint, /rollback [id], /compact, /auto. Ctrl+C to quit.\n"
+        "chat — type your task. Commands: /checkpoint, /rollback [id], /compact, /plan, /auto. Ctrl+C to quit.\n"
     )
     if auto_approve_flag[0]:
         print(
@@ -161,6 +164,17 @@ def run_chat_loop(
                         print(f"[cost] stopping: chat session reached --max-cost (${max_cost:.4f}) after compaction.")
                         cost_limit_reached = True
                         break
+                continue
+
+            if user_input == "/plan":
+                plan_mode_flag[0] = not plan_mode_flag[0]
+                if plan_mode_flag[0]:
+                    print(
+                        "[plan] Plan mode is now ON (read-only) -- destructive tools are blocked. "
+                        "Mazu will inspect and propose a plan without modifying files. Type /plan again to exit."
+                    )
+                else:
+                    print("[plan] Plan mode is now OFF -- normal execution restored.")
                 continue
 
             if user_input == "/auto":
@@ -214,6 +228,7 @@ def run_chat_loop(
                 belief_log,
                 auto_approve_flag[0],
                 max_cost,
+                plan_mode_flag[0],
             )
             if cost_limit_reached:
                 break
@@ -334,6 +349,7 @@ def _run_until_done(
     belief_log: BeliefShadowLogStore | None = None,
     auto_approve: bool = False,
     max_cost: float | None = None,
+    plan_mode: bool = False,
 ) -> tuple[float, bool]:
     """`messages_before_turn` is a snapshot of `messages` taken by the caller right
     before this turn's user message was appended -- real bug found via live
@@ -351,6 +367,8 @@ def _run_until_done(
     """
     provider_name, model_name = _split_model(resolved_model)
     loop_guard = ToolLoopGuard()
+    active_system_prompt = f"{system_prompt}\n\n{PLAN_MODE_NOTE}" if plan_mode else system_prompt
+    active_schemas = registry.read_only_schemas() if plan_mode else registry.schemas()
     while True:
         if max_cost is not None and total_cost >= max_cost:
             print(f"\n[cost] stopping before another model call: chat limit ${max_cost:.4f} reached.")
@@ -384,7 +402,7 @@ def _run_until_done(
 
         try:
             response = run_turn_stream(
-                messages, system_prompt, registry.schemas(), on_delta=_on_delta, model=model
+                messages, active_system_prompt, active_schemas, on_delta=_on_delta, model=model
             )
         except MazuContextLengthError:
             print(
@@ -405,7 +423,7 @@ def _run_until_done(
                     return total_cost, True
             try:
                 response = run_turn_stream(
-                    messages, system_prompt, registry.schemas(), on_delta=_on_delta, model=model
+                    messages, active_system_prompt, active_schemas, on_delta=_on_delta, model=model
                 )
             except MazuAPIError as e:
                 messages[:] = messages_before_turn
@@ -510,6 +528,13 @@ def _run_until_done(
                         "content": f"Unknown tool: {block['name']}",
                         "is_error": True,
                     }
+                )
+                continue
+            if plan_mode and (tool.destructive or tool.name == "save_skill"):
+                msg = "Blocked: Plan mode is active (read-only). Switch out of Plan mode to modify files or run commands."
+                record_action(action_log_store, session_id, "chat", tool.name, block["input"], "blocked", msg)
+                tool_results.append(
+                    {"type": "tool_result", "tool_use_id": block["id"], "content": msg, "is_error": True}
                 )
                 continue
             if tool.name == "run_shell":
