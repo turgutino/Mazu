@@ -47,6 +47,20 @@ What this does **not** show: the suites are small, come from one repository the 
 
 ## Install
 
+### 1-Command Install (Recommended — installs Mazu + Web UI + all providers and opens in your browser)
+
+**Windows (CMD or PowerShell):**
+```bat
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/turgutino/Mazu/main/install.ps1 | iex"
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/turgutino/Mazu/main/install.sh | sh
+```
+
+### Manual pip Install
+
 Requires **Python 3.11+** and **git** (used for checkpoints).
 
 ```bash
