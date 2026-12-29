@@ -208,6 +208,28 @@ def test_fork_duplicate_branch_name_raises(project: Path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("other_first", [True, False])
+def test_restore_preserves_other_branch_snapshots(project: Path, other_first: bool):
+    manager = CheckpointManager(project)
+    base = manager.snapshot(messages=[], trigger="manual")
+    if not other_first:
+        later = manager.snapshot(messages=[], trigger="manual")
+    subprocess.run(["git", "checkout", "-b", "other"], cwd=project, check=True)
+    messages = [{"role": "user", "content": "other branch"}]
+    other = manager.snapshot(messages=messages, trigger="manual")
+    subprocess.run(["git", "checkout", base["branch"]], cwd=project, check=True)
+
+    if other_first:
+        later = manager.snapshot(messages=[], trigger="manual")
+
+    manager.restore(base["id"])
+    assert manager.list_checkpoints() == [base, other]
+    assert not (manager.checkpoints_dir / later["id"]).exists()
+    new = manager.snapshot(messages=[], trigger="manual")
+    assert new["step"] > other["step"]
+    assert manager.inspect_conversation(other["id"]) == messages
+
+
 def test_prune_does_not_delete_a_divergent_branchs_only_checkpoint(project: Path):
     manager = CheckpointManager(project, retention=50)
     for _ in range(5):
