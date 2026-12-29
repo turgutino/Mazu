@@ -4,7 +4,7 @@
 
 **Keep project decisions across sessions and roll back code and memory together.** Mazu runs in your terminal. It stores project state in `.mazu/`, creates Git checkpoints and tracks estimated model costs.
 
-[Quick start](#quick-start) · [Rollback walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
+[Quick start](#quick-start) · [Watch a rollback (27s, MP4)](https://raw.githubusercontent.com/turgutino/Mazu/main/docs/rollback.mp4) · [Text walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
 
 **Alpha · Python 3.11+ · Git · MIT.** Choose a local model or use Anthropic, OpenAI, DeepSeek or Gemini. Remote providers receive prompts and any project context included in them. Read the [safety notes](#safety-model) before allowing shell access.
 
