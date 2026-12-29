@@ -84,3 +84,15 @@ mazu --version
 ## Scope
 
 Mazu favors a readable core over broad feature coverage. For something substantial (a new subsystem, dependency, or provider), open an issue to discuss the approach before investing in an implementation. [ROADMAP.md](ROADMAP.md) lists what is being worked on and the known gaps, which are good places to start.
+
+## Documentation
+
+Edit the Markdown under [docs/](docs/index.md) and keep its relative links usable on GitHub. To preview with search and navigation, install the docs dependencies in a separate virtual environment and run from the repository root:
+
+```bash
+python -m pip install -r docs/requirements.txt
+python -m mkdocs build --strict
+python -m mkdocs serve
+```
+
+Check the local URL printed by MkDocs. The production base URL in `mkdocs.yml` is the project path `/Mazu/`. Before publishing, verify the Pages source and target branch with the repository owner. The generated `site/` directory includes the search index and sitemap and should stay out of source commits.

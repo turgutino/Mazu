@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block extrahead %}
+  {{ super() }}
+  {% if page and page.canonical_url %}
+    <meta property="og:title" content="{{ page.title | e }}">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="{{ page.canonical_url | e }}">
+    <meta property="og:description" content="{{ (page.meta.description or config.site_description) | e }}">
+    <meta property="og:image" content="https://opengraph.githubassets.com/1/turgutino/Mazu">
+    {% if page.is_homepage %}
+      <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "SoftwareApplication",
+          "name": "Mazu",
+          "applicationCategory": "DeveloperApplication",
+          "url": "https://github.com/turgutino/Mazu",
+          "downloadUrl": "https://pypi.org/project/mazu/",
+          "license": "https://github.com/turgutino/Mazu/blob/main/LICENSE"
+        }
+      </script>
+    {% endif %}
+  {% endif %}
+{% endblock %}
