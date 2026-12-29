@@ -47,6 +47,10 @@ def _truncate(text: str) -> str:
 def _extract_docx(data: bytes) -> str:
     try:
         import docx
+        from docx.oxml.table import CT_Tbl
+        from docx.oxml.text.paragraph import CT_P
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
     except ImportError as e:
         raise DocumentExtractionError(
             "The python-docx package isn't installed. Run `pip install mazu[documents]` "
@@ -54,10 +58,14 @@ def _extract_docx(data: bytes) -> str:
         ) from e
 
     document = docx.Document(io.BytesIO(data))
-    parts = [p.text for p in document.paragraphs]
-    for table in document.tables:
-        for row in table.rows:
-            parts.append("\t".join(cell.text for cell in row.cells))
+    # Walk top-level blocks in order. python-docx 1.0 lacks iter_inner_content().
+    parts = []
+    for block in document.element.body:
+        if isinstance(block, CT_P):
+            parts.append(Paragraph(block, document).text)
+        elif isinstance(block, CT_Tbl):
+            for row in Table(block, document).rows:
+                parts.append("\t".join(cell.text for cell in row.cells))
     return "\n".join(parts)
 
 
