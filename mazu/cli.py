@@ -1702,6 +1702,8 @@ def memory_consolidate(threshold: float, use_global: bool, dry_run: bool) -> Non
     group down to its newest entry, marking the rest as superseded. Nothing is
     deleted -- superseded memories stay in the database, just excluded from
     context injection and mazu memory list. Entirely local; no API calls."""
+    if not 0 <= threshold <= 1:  # also rejects NaN
+        raise click.BadParameter("must be between 0 and 1", param_hint="--threshold")
     db_path = _global_memory_db_path() if use_global else _memory_db_path(Path.cwd())
     store = MemoryStore(db_path)
     clusters = find_duplicate_clusters(store, threshold=threshold)
@@ -1824,7 +1826,9 @@ def memory_supersede(old_id: int, new_id: int, use_global: bool) -> None:
         return
     ok = store.supersede(old_id, new_id)
     store.close()
-    click.echo(f"Memory {old_id} marked as superseded by {new_id}." if ok else f"Failed to supersede {old_id}.")
+    if not ok:
+        raise click.ClickException("Invalid replacement chain: cycle or missing memory.")
+    click.echo(f"Memory {old_id} marked as superseded by {new_id}.")
 
 
 @memory.command("stale")
@@ -1832,7 +1836,7 @@ def memory_supersede(old_id: int, new_id: int, use_global: bool) -> None:
     "--days",
     default=DEFAULT_STALE_DAYS,
     show_default=True,
-    type=int,
+    type=click.IntRange(min=0),
     help="Flag active memories older than this with no recent retrieval.",
 )
 @click.option("--global", "use_global", is_flag=True, default=False, help="Check the global store instead of this project's.")

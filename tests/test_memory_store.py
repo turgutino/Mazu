@@ -95,6 +95,23 @@ def test_supersede_retires_old_memory(store: MemoryStore):
     assert new_id in active_ids
 
 
+@pytest.mark.parametrize("length", [1, 2, 4])
+def test_supersede_rejects_cycles_without_changing_rows_or_edges(store, length):
+    ids = [store.add("fact", str(i), "body") for i in range(length)]
+    for old, new in zip(ids, ids[1:]):
+        assert store.supersede(old, new)
+    before = store.conn.total_changes
+    assert not store.supersede(ids[-1], ids[0])
+    assert store.conn.total_changes == before
+    assert [r["id"] for r in store.all_active()] == [ids[-1]]
+
+
+def test_supersede_requires_an_existing_replacement(store):
+    old = store.add("fact", "Original", "body")
+    assert not store.supersede(old, old + 1)
+    assert store.get(old)["superseded_by"] is None
+
+
 def test_pinned_memories_returned(store: MemoryStore):
     store.add(category="fact", title="Not pinned", body="x")
     store.add(category="fact", title="Pinned", body="y", pinned=True)
@@ -364,6 +381,17 @@ def test_edit_with_no_fields_returns_false_and_changes_nothing(store: MemoryStor
     assert ok is False
     row = store.get(memory_id)
     assert row["title"] == "Old title"
+
+
+@pytest.mark.parametrize("changes", [{"title": "Theme"}, {"body": "Dark mode"}])
+def test_edit_invalidates_embedding_only_for_changed_content(store, changes):
+    mid = store.add("fact", "Postgres", "SQL", embedding=[1.0, 0.0])
+    vector = store.get(mid)["embedding"]
+    assert vector is not None
+    assert store.edit(mid, title="Postgres", body="SQL")
+    assert store.get(mid)["embedding"] == vector
+    assert store.edit(mid, **changes)
+    assert store.get(mid)["embedding"] is None
 
 
 def test_edit_missing_id_returns_false(store: MemoryStore):
