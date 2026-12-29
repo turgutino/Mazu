@@ -9,6 +9,7 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 - Reject negative `--keep` and `--keep-checkpoints` values before pruning snapshots (#6).
 - Prevent cyclic memory replacements (#3), clear stale embeddings after edits (#4), and reject invalid consolidation thresholds and negative archive ages (#9).
 - Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
+- Validate benchmark argument lists and environment objects before running trials (#10) and keep task and config labels out of temporary paths (#11).
 - Preserve other branches’ checkpoint data when rolling back the current branch (#7).
 - List untracked files before asking for rollback confirmation (#14).
 

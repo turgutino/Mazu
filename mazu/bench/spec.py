@@ -67,17 +67,27 @@ def load_configs(path: Path) -> list[Config]:
         raise ValueError("A configs file must contain a non-empty JSON list of configs.")
     configs = []
     seen = set()
-    for item in data:
-        name = _require(item, "name", "config")
+    for index, item in enumerate(data, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Config entry {index} must be a JSON object.")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Config entry {index} requires a non-empty string 'name'.")
         if name in seen:
             raise ValueError(f"Duplicate config name: {name!r}")
         seen.add(name)
+        extra_args = item.get("extra_args", [])
+        if not isinstance(extra_args, list) or not all(isinstance(arg, str) for arg in extra_args):
+            raise ValueError(f"Config {name!r}: 'extra_args' must be a list of strings.")
+        env = item.get("env", {})
+        if not isinstance(env, dict):
+            raise ValueError(f"Config {name!r}: 'env' must be a JSON object.")
         configs.append(
             Config(
                 name=name,
                 model=item.get("model"),
-                extra_args=tuple(item.get("extra_args", [])),
-                env={str(k): str(v) for k, v in item.get("env", {}).items()},
+                extra_args=tuple(extra_args),
+                env={str(k): str(v) for k, v in env.items()},
             )
         )
     return configs
