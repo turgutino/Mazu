@@ -399,22 +399,17 @@ class CheckpointManager:
         return (self.checkpoints_dir / checkpoint_id / "skills").exists()
 
     def preview_rollback(self, checkpoint_id: str | None = None) -> tuple[dict, str]:
-        entry = self._resolve_entry(checkpoint_id)
-        diff = self._diff_stat(entry["git_commit"])
-        return entry, diff
+        # Rollback runs git clean -fd, so untracked files are at risk too.
+        return self.diff_against_current(checkpoint_id)
 
     def diff_against_current(self, checkpoint_id: str | None = None) -> tuple[dict, str]:
-        """Like preview_rollback, but meant for inspection (`mazu checkpoint diff`),
-        not as a precursor to an actual rollback. Unlike preview_rollback's raw
-        `--stat` output (kept as-is to avoid touching the existing rollback
-        confirmation flow), this also calls out untracked new files explicitly --
-        `git diff --stat` alone silently omits them entirely (see _diff_names).
-        """
+        """Show tracked changes and untracked files omitted by git diff --stat."""
         entry = self._resolve_entry(checkpoint_id)
         diff = self._diff_stat(entry["git_commit"])
         untracked = self._untracked_files()
         if untracked:
-            diff = diff.rstrip() + "\n\nNew (untracked) files:\n" + "\n".join(f"  {f}" for f in untracked)
+            listing = "New (untracked) files:\n" + "\n".join(f"  {f}" for f in untracked)
+            diff = f"{diff.rstrip()}\n\n{listing}" if diff.strip() else listing
         return entry, diff
 
     def inspect_memory(self, checkpoint_id: str | None = None) -> list[dict]:

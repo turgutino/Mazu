@@ -399,6 +399,32 @@ def test_checkpoint_diff_shows_untracked_new_file(tmp_path, monkeypatch):
     assert "untracked" in result.output.lower()
 
 
+@pytest.mark.parametrize("tracked_change", [False, True])
+def test_rollback_shows_untracked_files_before_confirmation(tmp_path, monkeypatch, tracked_change):
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    (tmp_path / ".gitignore").write_text("ignored.txt\n")
+    tracked = tmp_path / "tracked.txt"
+    tracked.write_text("before")
+    assert runner.invoke(main, ["checkpoint"]).exit_code == 0
+    if tracked_change:
+        tracked.write_text("after")
+    draft = tmp_path / "draft.txt"
+    draft.write_text("unfinished")
+    (tmp_path / "ignored.txt").write_text("local")
+
+    result = runner.invoke(main, ["rollback"], input="n\n")
+
+    assert result.exit_code == 0, result.output
+    preview, prompt, _ = result.output.partition("Proceed?")
+    assert prompt and "draft.txt" in preview and "untracked" in preview
+    assert ("tracked.txt" in preview) == tracked_change
+    assert "ignored.txt" not in preview
+    assert "Rollback cancelled" in result.output
+    assert draft.read_text() == "unfinished"
+    assert tracked.read_text() == ("after" if tracked_change else "before")
+
+
 def test_checkpoint_diff_no_changes(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
