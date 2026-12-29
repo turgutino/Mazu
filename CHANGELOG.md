@@ -10,6 +10,7 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 - Prevent cyclic memory replacements (#3), clear stale embeddings after edits (#4), and reject invalid consolidation thresholds and negative archive ages (#9).
 - Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
 - Preserve other branches’ checkpoint data when rolling back the current branch (#7).
+- List untracked files before asking for rollback confirmation (#14).
 
 - Show linked memories in `mazu memory why` when they fit the context budget (#8).
 
