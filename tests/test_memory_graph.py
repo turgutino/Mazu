@@ -10,6 +10,54 @@ from mazu.memory import retrieval
 from mazu.memory.store import MemoryStore
 
 
+def test_explain_includes_linked_memories_without_recording_retrieval(tmp_path, monkeypatch):
+    store = MemoryStore(tmp_path / "memory.db")
+    try:
+        seed = store.add("fact", "Postgres", "Database")
+        linked = store.add("decision", "Backups", "Run nightly")
+        store.add_edge(seed, linked)
+
+        def explain():
+            rows = retrieval.explain_retrieval(store, "Postgres", limit=1)
+            return next(e for e in rows if e["row"]["id"] == linked)
+
+        entry = explain()
+        assert entry["included"] and entry["reason"] == "linked"
+        assert store.get(linked)["retrieval_count"] == 0
+        assert f"id {linked}, linked" in retrieval.build_context_block(store, "Postgres", limit=1)
+
+        # Simulate an older neighbor outside the limited ranking pool.
+        monkeypatch.setattr(store, "all_active", lambda: [store.get(seed)])
+        entry = explain()
+        assert entry["included"] and entry["reason"] == "linked"
+        assert entry["combined"] is None
+
+        monkeypatch.setattr(retrieval, "CONTEXT_CHAR_BUDGET", 1)
+        entry = explain()
+        assert not entry["included"] and entry["reason"] == "cut for char budget"
+    finally:
+        store.close()
+
+
+def test_memory_why_labels_linked_results(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from mazu.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    store = MemoryStore(tmp_path / ".mazu" / "memory.db")
+    try:
+        seed = store.add("fact", "Postgres", "Database")
+        linked = store.add("decision", "Backups", "Run nightly")
+        store.add_edge(seed, linked)
+    finally:
+        store.close()
+
+    result = CliRunner().invoke(main, ["memory", "why", "Postgres"])
+    assert result.exit_code == 0
+    line = next(line for line in result.output.splitlines() if "Backups" in line)
+    assert line.startswith("[x]") and "(linked)" in line
+
+
 def test_mini_kg_surfaces_linked_memory_sharing_file_without_keyword_overlap(tmp_path: Path):
     store = MemoryStore(tmp_path / "memory.db")
     try:

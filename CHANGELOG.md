@@ -6,6 +6,8 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 - Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
 
+- Show linked memories in `mazu memory why` when they fit the context budget (#8).
+
 ## 0.26.0 — Mission / Goal Engine, Browser Eye, Web Tools, SQLite Mini-KG & -51% Token Slim-Down (2026-12-27)
 
 - **Mission / Goal Engine & Autonomous Queue:**
