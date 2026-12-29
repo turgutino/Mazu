@@ -229,7 +229,11 @@ Its chat tab keeps its own copy of the chat loop (supporting `max_cost` limits a
 
 ## Contributing
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Find a first issue](https://github.com/turgutino/Mazu/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and [set up the tests](CONTRIBUTING.md#setup).
+- [Ask a setup or provider question](https://github.com/turgutino/Mazu/issues/new?template=question.md) or [report a reproducible bug](https://github.com/turgutino/Mazu/issues/new?template=bug_report.md).
+- Run `mazu --version` and find that version in the [changelog](https://github.com/turgutino/Mazu/blob/main/CHANGELOG.md). See [PyPI](https://pypi.org/project/mazu/#history) for published packages.
+
+[Star history](https://www.star-history.com/#turgutino/Mazu&Date)
 
 ## License
 
