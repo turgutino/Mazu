@@ -305,6 +305,8 @@ class CheckpointManager:
         CheckpointIndex.last_for_branch.
         """
         keep = keep_last if keep_last is not None else self.retention
+        if keep < 0:
+            raise ValueError("Checkpoint retention must be non-negative.")
         # Reentrant with snapshot()'s own lock (see ReentrantFileLock) -- prune()
         # is called both standalone (`mazu checkpoint prune`) and from inside
         # snapshot() while it's already holding this same lock; either way, the

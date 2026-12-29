@@ -152,6 +152,26 @@ def test_checkpoint_ids_survive_pruning_without_collision(project: Path):
     assert new_entry["id"] == "cp_000006"
 
 
+def test_negative_prune_keeps_snapshots(project: Path, monkeypatch):
+    from click.testing import CliRunner
+    from mazu.cli import main
+
+    monkeypatch.chdir(project)
+    manager = CheckpointManager(project)
+    entry = manager.snapshot(messages=[], trigger="manual")
+    result = CliRunner().invoke(main, ["checkpoint", "prune", "--keep", "-1"])
+    assert result.exit_code == 2
+    assert "--keep" in result.output
+    result = CliRunner().invoke(main, ["run", "--keep-checkpoints", "-1", "example"])
+    assert result.exit_code == 2
+    assert "--keep-checkpoints" in result.output
+    with pytest.raises(ValueError):
+        manager.prune(keep_last=-1)
+    assert manager.list_checkpoints() == [entry]
+    assert (manager.checkpoints_dir / entry["id"] / "conversation.json").exists()
+    assert manager.prune(keep_last=0) == 1
+
+
 def test_prune_keeps_only_most_recent(project: Path):
     manager = CheckpointManager(project, retention=100)
     for _ in range(5):
