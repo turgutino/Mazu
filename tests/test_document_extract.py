@@ -4,6 +4,7 @@ itself uses (python-docx, pypdf's writer, openpyxl, python-pptx), so these are
 genuine round-trip tests, not fixtures copied from disk.
 """
 
+import csv
 import io
 
 import pytest
@@ -148,6 +149,20 @@ def test_xlsx_sheet_and_cell_values_extracted():
     assert "Item,Cost" in result
     assert "Rent,1200" in result
     assert "Food,300" in result
+
+
+def test_xlsx_cells_with_commas_and_newlines_round_trip_through_csv():
+    data = _make_xlsx_bytes(
+        "Sheet", [["City", "Count"], ["Paris, France", 3], ["Line 1\nLine 2", 4], ['Say "hi"', 5]]
+    )
+    result = extract_document_text("cities.xlsx", data)
+    rows = list(csv.reader(io.StringIO(result.split("---\n", 1)[1])))
+    assert rows == [
+        ["City", "Count"],
+        ["Paris, France", "3"],
+        ["Line 1\nLine 2", "4"],
+        ['Say "hi"', "5"],
+    ]
 
 
 def test_corrupted_xlsx_raises_clean_error():
