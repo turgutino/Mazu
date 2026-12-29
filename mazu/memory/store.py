@@ -296,14 +296,16 @@ class MemoryStore:
         """
         if title is None and body is None:
             return False
-        row = self.get(memory_id)
-        if row is None:
-            return False
-        new_title = title if title is not None else row["title"]
-        new_body = body if body is not None else row["body"]
+        # A vector describes the original text. Fall back to keyword retrieval
+        # after a real edit without making an embedding API call.
         cur = self.conn.execute(
-            "UPDATE memories SET title = ?, body = ?, updated_at = ? WHERE id = ?",
-            (new_title, new_body, _now(), memory_id),
+            """UPDATE memories SET
+                   embedding = CASE WHEN COALESCE(:title, title) = title
+                                     AND COALESCE(:body, body) = body THEN embedding END,
+                   title = COALESCE(:title, title), body = COALESCE(:body, body),
+                   updated_at = :now
+               WHERE id = :id""",
+            {"title": title, "body": body, "now": _now(), "id": memory_id},
         )
         self.conn.commit()
         return cur.rowcount > 0
@@ -381,20 +383,34 @@ class MemoryStore:
     def supersede(self, old_id: int, new_id: int) -> bool:
         """Marks `old_id` as replaced by `new_id`, retiring it from all_active()/
         search()/context injection without deleting it (audit trail preserved).
+        Returns False for missing memories or a cyclic replacement.
         """
         now = _now()
-        cur = self.conn.execute(
-            "UPDATE memories SET superseded_by = ?, updated_at = ? WHERE id = ?",
-            (new_id, now, old_id),
-        )
-        if cur.rowcount > 0 and old_id != new_id:
+        # Follow the replacement chain in the UPDATE itself, so concurrent
+        # writers cannot both pass a separate cycle check. Exclude old_id
+        # and require a terminal row. UNION stops even on legacy cycles.
+        with self.conn:
+            cur = self.conn.execute(
+                """UPDATE memories SET superseded_by = :new, updated_at = :now
+                   WHERE id = :old AND EXISTS (
+                       WITH RECURSIVE chain(id, next_id) AS (
+                           SELECT id, superseded_by FROM memories WHERE id = :new AND id != :old
+                           UNION
+                           SELECT m.id, m.superseded_by FROM memories m
+                           JOIN chain c ON m.id = c.next_id WHERE m.id != :old
+                       )
+                       SELECT 1 FROM chain WHERE next_id IS NULL
+                   )""",
+                {"old": old_id, "new": new_id, "now": now},
+            )
+            if not cur.rowcount:
+                return False
             self.conn.execute(
                 "INSERT OR IGNORE INTO memory_edges (source_id, target_id, relation, created_at) "
                 "VALUES (?, ?, 'supersedes', ?)",
                 (new_id, old_id, now),
             )
-        self.conn.commit()
-        return cur.rowcount > 0
+        return True
 
     def archive(self, memory_id: int) -> bool:
         """Like supersede(), but for `mazu memory stale`'s use case: retiring a

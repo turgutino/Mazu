@@ -157,7 +157,8 @@ def make_curator_memory_tools(
         if dry_run:
             _log("supersede_memory", old_id, rationale)
             return ToolResult(f"(dry-run) would supersede {old_id} with {new_id}")
-        store.supersede(old_id, new_id)
+        if not store.supersede(old_id, new_id):
+            return ToolResult("Invalid replacement chain: cycle or missing memory.", is_error=True)
         _log(
             "supersede_memory", old_id, rationale,
             reversal_hint=f"no direct undo command yet -- use 'mazu memory edit {old_id}' to restore its content if needed",

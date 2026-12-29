@@ -56,6 +56,19 @@ def test_memory_area_registry_contains_expected_tools(curator_store, memory_stor
     assert registered_names == expected
 
 
+def test_curator_reports_rejected_supersession(curator_store, memory_store):
+    mid = memory_store.add("fact", "A", "body")
+    registry = build_curator_registry(
+        area="memory", run_id=new_curator_run_id(), dry_run=False,
+        memory_store=memory_store, curator_store=curator_store,
+    )
+    result = registry.get("supersede_memory").handler(
+        {"old_id": mid, "new_id": mid, "rationale": "mistaken replacement"}
+    )
+    assert result.is_error
+    assert memory_store.get(mid)["superseded_by"] is None
+
+
 def test_forbidden_tools_constant_covers_the_real_risk_names():
     """A cheap guard against someone quietly shrinking the forbidden set later --
     these five names must always be present."""

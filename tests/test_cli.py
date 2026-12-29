@@ -225,6 +225,32 @@ def test_usage_since_days_filters(tmp_path, monkeypatch):
     assert "No usage recorded yet." in result.output  # the only row is far outside the window
 
 
+@pytest.mark.parametrize("args", [
+    ["consolidate", "--threshold", "-0.1"],
+    ["consolidate", "--threshold", "1.1", "--dry-run"],
+    ["consolidate", "--threshold", "nan"],
+    ["stale", "--days", "-1"],
+    ["stale", "--days", "-1", "--auto"],
+])
+def test_invalid_memory_options_fail_before_opening_store(tmp_path, monkeypatch, args):
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["memory", *args])
+    assert result.exit_code == 2, result.output
+    assert args[1] in result.output
+    assert not _memory_db_path(tmp_path).exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["consolidate", "--threshold", "0", "--dry-run"],
+    ["consolidate", "--threshold", "1"],
+    ["stale", "--days", "0"],
+])
+def test_memory_option_bounds_are_inclusive(tmp_path, monkeypatch, args):
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["memory", *args])
+    assert result.exit_code == 0, result.output
+
+
 def test_memory_consolidate_no_duplicates(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     store = MemoryStore(_memory_db_path(tmp_path))
@@ -638,6 +664,16 @@ def test_memory_supersede_retires_old_memory(tmp_path, monkeypatch):
     assert old_id not in active_ids
     assert new_id in active_ids
     store.close()
+
+
+def test_memory_supersede_reports_cycle(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = MemoryStore(_memory_db_path(tmp_path))
+    mid = store.add("fact", "A", "body")
+    store.close()
+    result = CliRunner().invoke(main, ["memory", "supersede", str(mid), str(mid)])
+    assert result.exit_code == 1
+    assert "cycle" in result.output
 
 
 def test_memory_supersede_unknown_old_id_reports_cleanly(tmp_path, monkeypatch):
