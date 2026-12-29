@@ -4,11 +4,22 @@
 
 [![PyPI](https://img.shields.io/pypi/v/mazu)](https://pypi.org/project/mazu/) [![CI](https://github.com/turgutino/Mazu/actions/workflows/ci.yml/badge.svg)](https://github.com/turgutino/Mazu/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/turgutino/Mazu/blob/main/LICENSE) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/turgutino/Mazu/blob/main/pyproject.toml)
 
+```
+  ███╗   ███╗
+  ████╗ ████║   A Z U
+  ██╔████╔██║   ══════════════════════════════
+  ██║╚██╔╝██║   memory-augmented coding agent
+  ██║ ╚═╝ ██║   persistent memory · checkpoints · skills · multi-model
+  ╚═╝     ╚═╝
+```
+
 **Keep project decisions across sessions and roll back code and memory together.** Mazu runs in your terminal. It stores project state in `.mazu/`, creates Git checkpoints and tracks estimated model costs.
 
-[Quick start](#quick-start) · [Watch a rollback (27s, MP4)](https://raw.githubusercontent.com/turgutino/Mazu/main/docs/rollback.mp4) · [Text walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
+[Quick start](#quick-start) · [Text walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
 
 **Alpha · Python 3.11+ · Git · MIT.** Choose a local model or use Anthropic, OpenAI, DeepSeek or Gemini. Remote providers receive prompts and any project context included in them. Read the [safety notes](#safety-model) before allowing shell access.
+
+![Mazu restores a failing Python check and the saved project decision from one checkpoint](https://raw.githubusercontent.com/turgutino/Mazu/main/docs/rollback.gif)
 
 ## Quick start
 

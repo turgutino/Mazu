@@ -7,7 +7,9 @@ description: Follow a two-session example with scripted model replies, real Git 
 
 ## Short recording — restore a file and a decision
 
-[Watch the terminal recording](rollback.mp4) (27 seconds, silent). The commands run in a disposable project with a seeded memory and a small Python check. The command sequence and confirmation are scripted. Git and SQLite are real, and no model is called.
+![A failing check passes again after Mazu restores the code and project memory](rollback.gif)
+
+This silent recording lasts 27 seconds. The commands run in a disposable project with a seeded memory and a small Python check. The command sequence and confirmation are scripted. Git and SQLite are real, and no model is called.
 
 | Step | What happens |
 | --- | --- |
