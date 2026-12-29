@@ -615,6 +615,6 @@ class CheckpointManager:
                 else []
             )
 
-            self.index.truncate_after(entry["id"])
+            self.index.truncate_after(entry["id"], self._current_branch())
             self._clear_restore_marker()
             return {"entry": entry, "messages": messages}

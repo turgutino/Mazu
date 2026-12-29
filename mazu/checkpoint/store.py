@@ -107,8 +107,9 @@ class CheckpointIndex:
         matches = [e for e in self.load() if e.get("branch") in (branch, None)]
         return matches[-1] if matches else None
 
-    def truncate_after(self, checkpoint_id: str) -> None:
-        """Drops index entries after `checkpoint_id` AND deletes their on-disk folders.
+    def truncate_after(self, checkpoint_id: str, branch: str) -> None:
+        """Drop later checkpoints on the restored branch and their on-disk folders.
+        Treat legacy entries without a branch like last_for_branch() does.
         Without this, a rolled-back checkpoint id (e.g. cp_0003) can get reused by a
         later checkpoint while its old folder still exists on disk, causing
         shutil.copytree to collide with stale contents from the invalidated checkpoint.
@@ -118,8 +119,16 @@ class CheckpointIndex:
             idx = next((i for i, e in enumerate(entries) if e["id"] == checkpoint_id), None)
             if idx is None:
                 return
-            removed = entries[idx + 1 :]
-            self.save(entries[: idx + 1])
+            kept = entries[: idx + 1]
+            removed = []
+            for entry in entries[idx + 1 :]:
+                if entry.get("branch") in (branch, None):
+                    removed.append(entry)
+                else:
+                    kept.append(entry)
+            if not removed:
+                return
+            self.save(kept)
             for entry in removed:
                 stale_dir = self.checkpoints_dir / entry["id"]
                 if stale_dir.exists():

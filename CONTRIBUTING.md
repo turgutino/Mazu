@@ -2,6 +2,10 @@
 
 Thanks for considering a contribution. Mazu is a small, early-stage project maintained by one person. Reading [ARCHITECTURE.md](ARCHITECTURE.md) first gives you a map of the code and of the places where its guarantees are weakest.
 
+## Find a first task
+
+Browse [open good first issues](https://github.com/turgutino/Mazu/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Check for an assignee, recent comments and linked pull requests before starting. Leave a short comment describing what you plan to try. If the list is empty, see [ROADMAP.md](ROADMAP.md) and discuss an idea in an issue.
+
 ## Setup
 
 ```bash
@@ -13,6 +17,15 @@ pip install -e ".[dev,openai,gemini,ui,documents]"
 `dev` pulls in `pytest`. `openai` is needed to exercise the `openai:`, `deepseek:`, and `local:` provider paths (they share one implementation, since DeepSeek's API is OpenAI-compatible). `gemini`, `ui`, and `documents` are the other optional extras; CI installs all of them.
 
 ## Running the tests
+
+Start with the tests closest to your change. For example, to check benchmark configuration loading or Word document extraction, run the corresponding command from the repository root.
+
+```bash
+python -m pytest tests/test_bench.py -k load_configs
+python -m pytest tests/test_document_extract.py -k docx
+```
+
+Run the full suite before submitting a pull request.
 
 ```bash
 pytest
@@ -45,7 +58,23 @@ mazu bench report results.jsonl
 
 ## Reporting bugs
 
-Open a GitHub issue with what you ran, what you expected, what happened, and your OS, Python version, Mazu version, and provider. `mazu doctor` output helps. For security issues, see [SECURITY.md](SECURITY.md) instead of opening a public issue.
+For installation or model configuration help, [ask a question](https://github.com/turgutino/Mazu/issues/new?template=question.md). For reproducible bugs, [file a bug report](https://github.com/turgutino/Mazu/issues/new?template=bug_report.md) with what you ran, what you expected, what happened, and your OS, Python version, Mazu version and provider.
+
+Remove tokens, private paths and project content from any logs or `mazu doctor` output before posting. For security issues, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
+
+## Release notes for maintainers
+
+For each release, move the relevant [Unreleased entries](CHANGELOG.md#unreleased) under a dated version heading. Use that section for the GitHub release notes.
+
+- Summarize behavior changes, changed defaults and any migration steps.
+- List known limitations, including provider or platform requirements.
+- Link to the version heading in the [changelog](https://github.com/turgutino/Mazu/blob/main/CHANGELOG.md) and the matching [PyPI release](https://pypi.org/project/mazu/#history).
+- Include the upgrade and verification commands below. Replace `X.Y.Z` with the published version and preserve any extras required by the installation.
+
+```bash
+python -m pip install --upgrade "mazu==X.Y.Z"
+mazu --version
+```
 
 ## Scope
 

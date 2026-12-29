@@ -14,6 +14,7 @@ etc. work with zero extra code: they're already text, so no extraction step is
 needed at all.
 """
 
+import csv
 import io
 from pathlib import Path
 
@@ -86,11 +87,13 @@ def _extract_xlsx(data: bytes) -> str:
     workbook = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     sheets = []
     for sheet in workbook.worksheets:
-        rows = [
-            ",".join("" if cell is None else str(cell) for cell in row)
-            for row in sheet.iter_rows(values_only=True)
-        ]
-        sheets.append(f"--- sheet: {sheet.title} ---\n" + "\n".join(rows))
+        # csv.writer quotes cells containing commas, quotes or line breaks, so
+        # row/column boundaries survive extraction; simple rows stay plain.
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        for row in sheet.iter_rows(values_only=True):
+            writer.writerow(["" if cell is None else str(cell) for cell in row])
+        sheets.append(f"--- sheet: {sheet.title} ---\n" + buf.getvalue().rstrip("\n"))
     return "\n\n".join(sheets)
 
 
