@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+
 jobs:
   test:
     strategy:
@@ -18,6 +24,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' && '0' || '1' }}
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
@@ -28,4 +37,75 @@ jobs:
         run: pip install -e ".[dev,openai,gemini,ui,documents]"
 
       - name: Run test suite
+        if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         run: pytest -v
+
+      - name: Run test suite and require 80% coverage of changed Mazu lines
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          pip install pytest-cov==7.1.0 diff-cover==12.1.0
+          pytest -v --cov=mazu --cov-report=xml
+          diff-cover coverage.xml --compare-branch="$BASE_SHA" --fail-under=80
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.8 diff-cover==12.1.0 bandit==1.9.4
+
+      - name: Lint changed lines and check formatting of new Python files
+        run: |
+          diff-quality --violations=ruff.check --compare-branch="$BASE_SHA" --fail-under=100
+          git diff --name-only -z --diff-filter=A "$BASE_SHA"...HEAD -- '*.py' '*.pyi' |
+            xargs -0 -r ruff format --check --
+
+      - name: Reject new medium or high severity Bandit findings
+        run: |
+          base="$RUNNER_TEMP/base"
+          report="$RUNNER_TEMP/bandit.json"
+          git worktree add --detach "$base" "$BASE_SHA"
+          (cd "$base" && bandit -q -r mazu -ll --exit-zero -f json -o "$report")
+          bandit -q -r mazu -ll -b "$report"
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan incoming commits with Gitleaks
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gl.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gl.tar.gz" | sha256sum -c -
+          tar -xzf gl.tar.gz -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --log-opts="$BASE_SHA..HEAD" .
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel and validate metadata
+        run: |
+          pip install build==1.6.1 twine==7.0.0
+          python -m build
+          twine check --strict dist/*
+      - name: Smoke test the installed wheel outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          pip check
+          mazu --help

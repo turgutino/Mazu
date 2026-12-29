@@ -33,7 +33,12 @@ pytest
 
 The suite (about 1,100 tests) runs with **zero API cost**: every model call is mocked. If you add behavior that talks to a provider, mock the SDK call the way the existing tests do (see `tests/test_provider_routing.py` and `tests/test_streaming.py`) instead of requiring a real key.
 
-CI (`.github/workflows/ci.yml`) runs the suite on Linux, Windows, and macOS across Python 3.11–3.13 for every push and pull request.
+CI (`.github/workflows/ci.yml`) runs the suite on Linux, Windows, and macOS across Python 3.11–3.13 for pushes and pull requests to `main`.
+
+- Cover at least 80% of changed executable lines in `mazu/` with tests. CI measures this on Ubuntu with Python 3.12.
+- Fix Ruff lint findings on changed lines and run `ruff format` on new Python files.
+- Bandit compares `mazu/` against the base commit for new medium or high severity findings. Gitleaks scans incoming commits, including intermediate commits.
+- CI builds the source distribution and wheel, checks their metadata, then installs the wheel in a clean environment and runs `pip check` and `mazu --help`.
 
 **Do not point tests at your real home directory.** Tests that run `git config --global` or write under `~/.mazu` must redirect `HOME` and `USERPROFILE` to a temporary directory first, as the existing fixtures do.
 
