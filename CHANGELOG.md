@@ -2,6 +2,10 @@
 
 All notable changes to Mazu are documented here, newest first. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); Mazu doesn't yet promise strict semver (see [ROADMAP.md](ROADMAP.md) for what "1.0" would mean) — treat version bumps as "a meaningful batch of work shipped," not a compatibility contract.
 
+## Unreleased
+
+- Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
+
 ## 0.26.0 — Mission / Goal Engine, Browser Eye, Web Tools, SQLite Mini-KG & -51% Token Slim-Down (2026-12-27)
 
 - **Mission / Goal Engine & Autonomous Queue:**

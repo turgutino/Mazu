@@ -173,14 +173,16 @@ def run_trial(
     return result
 
 
-def _done_keys(results_path: Path) -> set[tuple]:
+def _resume_state(results_path: Path) -> tuple[set[tuple], bool]:
     done = set()
-    if results_path.exists():
-        for line in results_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                r = json.loads(line)
-                done.add((r["task"], r["config"], r["repeat"]))
-    return done
+    if not results_path.exists():
+        return done, False
+    text = results_path.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.strip():
+            r = json.loads(line)
+            done.add((r["task"], r["config"], r["repeat"]))
+    return done, bool(text) and not text.endswith("\n")
 
 
 def run_suite(
@@ -203,7 +205,7 @@ def run_suite(
     same repeat-major order, so a run stopped early has finished whole repeats first;
     only the order in which finished trials are appended may differ."""
     results_path.parent.mkdir(parents=True, exist_ok=True)
-    done = _done_keys(results_path)
+    done, needs_newline = _resume_state(results_path)
     work_root = Path(tempfile.mkdtemp(prefix="mazu-bench-"))
     pending = [
         (task, config, repeat)
@@ -216,7 +218,8 @@ def run_suite(
     def record(result: dict) -> None:
         with write_lock:
             with results_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(result) + "\n")
+                prefix = "\n" if needs_newline and not new_results else ""
+                f.write(prefix + json.dumps(result) + "\n")
             new_results.append(result)
             if on_result:
                 on_result(result)
