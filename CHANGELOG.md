@@ -6,6 +6,7 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 - Keep Word tables under their original headings when extracting DOCX text (#12).
 - Added links to starter issues and version notes, a setup question template, and a release checklist (#23).
+- Added an offline checkpoint quick start and fixed repository links in the PyPI description (#17, #19).
 - Reject negative `--keep` and `--keep-checkpoints` values before pruning snapshots (#6).
 - Prevent cyclic memory replacements (#3), clear stale embeddings after edits (#4), and reject invalid consolidation thresholds and negative archive ages (#9).
 - Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
