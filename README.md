@@ -177,6 +177,8 @@ mazu bench report results.jsonl
 
 A second, easier suite of eight seeded bugs is in [`bench/seeded_bugs`](bench/seeded_bugs).
 
+**Resuming a benchmark.** Results record the configured `model` for each trial. Changing it under an existing config name stops the run before any trials start. Use a new name or a fresh `--out` file. Legacy rows without a model can resume only with the default (unspecified) model. If your default model, environment or flags change, use a new name too. Mazu cannot infer those changes from the recorded model.
+
 ## Models
 
 Models are named `provider:model`, for example `deepseek:deepseek-chat`, `openai:gpt-5`, `anthropic:claude-sonnet-5`, `gemini:gemini-2.0-flash`. Without `--model`, Mazu uses `MAZU_MODEL`, then `default_model` from `mazu config`, then whichever provider key is set. `mazu models` lists what Mazu knows about; names and prices there can go stale, and models newer than the table appear as unpriced.

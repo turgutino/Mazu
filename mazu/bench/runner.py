@@ -173,7 +173,7 @@ def run_trial(
     return result
 
 
-def _resume_state(results_path: Path) -> tuple[set[tuple], bool]:
+def _resume_state(results_path: Path, models: dict[str, str | None]) -> tuple[set[tuple], bool]:
     done = set()
     if not results_path.exists():
         return done, False
@@ -181,6 +181,16 @@ def _resume_state(results_path: Path) -> tuple[set[tuple], bool]:
     for line in text.splitlines():
         if line.strip():
             r = json.loads(line)
+            # Reports group *all* tasks and repeats by config name. Validate
+            # before scheduling any trials, even if the changed config is last.
+            name = r["config"]
+            if name in models and r.get("model") != models[name]:
+                previous = repr(r["model"]) if "model" in r else "unknown (legacy result)"
+                raise ValueError(
+                    f"Config {name!r} has a different model in {results_path}: "
+                    f"{previous} vs requested {models[name]!r}. "
+                    "Use a different config name or a fresh results file."
+                )
             done.add((r["task"], r["config"], r["repeat"]))
     return done, bool(text) and not text.endswith("\n")
 
@@ -205,7 +215,10 @@ def run_suite(
     same repeat-major order, so a run stopped early has finished whole repeats first;
     only the order in which finished trials are appended may differ."""
     results_path.parent.mkdir(parents=True, exist_ok=True)
-    done, needs_newline = _resume_state(results_path)
+    models = {config.name: config.model for config in configs}
+    if len(models) != len(configs):
+        raise ValueError("Each benchmark config must have a unique name.")
+    done, needs_newline = _resume_state(results_path, models)
     work_root = Path(tempfile.mkdtemp(prefix="mazu-bench-"))
     pending = [
         (task, config, repeat)
@@ -217,6 +230,7 @@ def run_suite(
 
     def record(result: dict) -> None:
         with write_lock:
+            result["model"] = models[result["config"]]
             with results_path.open("a", encoding="utf-8") as f:
                 prefix = "\n" if needs_newline and not new_results else ""
                 f.write(prefix + json.dumps(result) + "\n")

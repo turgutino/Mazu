@@ -146,6 +146,57 @@ def test_resume_preserves_record_boundaries(repo, tmp_path, ending):
     assert len(out.read_bytes().splitlines()) == 3
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize(("old", "new"), [
+    ("local:a", "local:b"), (None, "local:b"), ("local:a", None),
+])
+def test_resume_checks_model_before_scheduling_any_trials(tmp_path, monkeypatch, workers, old, new):
+    calls = []
+
+    def trial(task, config, repeat, *args):
+        calls.append(config.model)
+        return {"task": task.id, "config": config.name, "repeat": repeat, "passed": True}
+
+    monkeypatch.setattr("mazu.bench.runner.run_trial", trial)
+    path = tmp_path / "results.jsonl"
+    tasks = [Task("t", ".", "p", "verify")]
+    initial = [Config("baseline", old)]
+    run_suite(tasks, initial, 1, path, workers=workers)
+    assert load_results(path)[0]["model"] == old
+    assert not run_suite(tasks, initial, 1, path, workers=workers)
+    before = path.read_bytes()
+    changed = [Config("other"), Config("baseline", new)]
+    with pytest.raises(ValueError, match="baseline.*model.*different config name"):
+        run_suite(tasks, changed, 2, path, workers=workers)
+    assert calls == [old]
+    assert path.read_bytes() == before
+    assert len(run_suite(tasks, initial, 2, path, workers=workers)) == 1
+
+
+def test_cli_refuses_unverifiable_legacy_model_without_running(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from mazu.cli import main
+
+    suite = tmp_path / "suite.json"
+    suite.write_text(json.dumps([{"id": "t", "repo": ".", "prompt": "p", "verify_command": "v"}]))
+    configs = tmp_path / "configs.json"
+    configs.write_text(json.dumps([{"name": "base", "model": "local:b"}]))
+    out = tmp_path / "legacy.jsonl"
+    out.write_text(json.dumps({"task": "t", "config": "base", "repeat": 0, "passed": True}))
+    monkeypatch.setattr("mazu.bench.runner.run_trial", lambda *args: pytest.fail("scheduled trial"))
+    result = CliRunner().invoke(main, [
+        "bench", "run", "--suite", str(suite), "--configs", str(configs), "--out", str(out),
+    ])
+    assert result.exit_code == 1
+    assert "Error:" in result.output and "fresh results file" in result.output
+
+
+def test_suite_rejects_duplicate_config_names_before_starting(tmp_path):
+    with pytest.raises(ValueError, match="unique name"):
+        run_suite([], [Config("same", "a"), Config("same", "b")], 1, tmp_path / "out.jsonl")
+
+
 def test_summary_and_report():
     rows = (
         [{"config": "a", "passed": True, "cost_usd": 0.1, "steps": 4}] * 3
