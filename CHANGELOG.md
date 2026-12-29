@@ -14,6 +14,7 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 - List untracked files before asking for rollback confirmation (#14).
 
 - Show linked memories in `mazu memory why` when they fit the context budget (#8).
+- Stop benchmark resume before scheduling trials when a config name is reused with a different model (#2).
 
 ## 0.26.0 — Mission / Goal Engine, Browser Eye, Web Tools, SQLite Mini-KG & -51% Token Slim-Down (2026-12-27)
 

@@ -2352,7 +2352,10 @@ def bench_run(
         verdict = "PASS" if r["passed"] else ("ERROR" if r.get("error") else "fail")
         click.echo(f"  [{r['repeat'] + 1}] {r['task']} / {r['config']}: {verdict}  ${r.get('cost_usd') or 0:.4f}  {r.get('duration_s', 0)}s")
 
-    run_suite(tasks, configs, repeats, results_path, agent_timeout=agent_timeout, on_result=_progress, workers=workers)
+    try:
+        run_suite(tasks, configs, repeats, results_path, agent_timeout=agent_timeout, on_result=_progress, workers=workers)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     click.echo("")
     click.echo(format_report(summarize(load_results(results_path))))
 
