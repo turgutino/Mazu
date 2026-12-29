@@ -73,6 +73,7 @@ For each release, move the relevant [Unreleased entries](CHANGELOG.md#unreleased
 
 - Summarize behavior changes, changed defaults and any migration steps.
 - List known limitations, including provider or platform requirements.
+- Sync changed commands, safety guidance and cost limits in the [Simplified Chinese](README.zh-CN.md) and [Japanese](README.ja.md) quick starts. Test the examples and update the English source revision in both files.
 - Link to the version heading in the [changelog](https://github.com/turgutino/Mazu/blob/main/CHANGELOG.md) and the matching [PyPI release](https://pypi.org/project/mazu/#history).
 - Include the upgrade and verification commands below. Replace `X.Y.Z` with the published version and preserve any extras required by the installation.
 

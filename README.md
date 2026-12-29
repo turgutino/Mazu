@@ -1,5 +1,7 @@
 # Mazu — AI coding agent with persistent project memory
 
+**English** · [简体中文](https://github.com/turgutino/Mazu/blob/main/README.zh-CN.md) · [日本語](https://github.com/turgutino/Mazu/blob/main/README.ja.md)
+
 [![PyPI](https://img.shields.io/pypi/v/mazu)](https://pypi.org/project/mazu/) [![CI](https://github.com/turgutino/Mazu/actions/workflows/ci.yml/badge.svg)](https://github.com/turgutino/Mazu/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/turgutino/Mazu/blob/main/LICENSE) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/turgutino/Mazu/blob/main/pyproject.toml)
 
 **Keep project decisions across sessions and roll back code and memory together.** Mazu runs in your terminal. It stores project state in `.mazu/`, creates Git checkpoints and tracks estimated model costs.
