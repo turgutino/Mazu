@@ -1,3 +1,4 @@
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,7 @@ def test_supersede_retires_old_memory(store: MemoryStore):
 @pytest.mark.parametrize("length", [1, 2, 4])
 def test_supersede_rejects_cycles_without_changing_rows_or_edges(store, length):
     ids = [store.add("fact", str(i), "body") for i in range(length)]
-    for old, new in zip(ids, ids[1:]):
+    for old, new in pairwise(ids):
         assert store.supersede(old, new)
     before = store.conn.total_changes
     assert not store.supersede(ids[-1], ids[0])

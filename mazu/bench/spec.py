@@ -61,15 +61,21 @@ def load_suite(path: Path) -> list[Task]:
     return tasks
 
 
+def _config_object(value: object, label: str) -> dict:
+    """Malformed JSON values use the same ValueError path as the other config fields."""
+    if isinstance(value, dict):
+        return value
+    raise ValueError(f"{label} must be a JSON object.")
+
+
 def load_configs(path: Path) -> list[Config]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, list) or not data:
         raise ValueError("A configs file must contain a non-empty JSON list of configs.")
     configs = []
     seen = set()
-    for index, item in enumerate(data, start=1):
-        if not isinstance(item, dict):
-            raise ValueError(f"Config entry {index} must be a JSON object.")
+    for index, entry in enumerate(data, start=1):
+        item = _config_object(entry, f"Config entry {index}")
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ValueError(f"Config entry {index} requires a non-empty string 'name'.")
@@ -79,9 +85,7 @@ def load_configs(path: Path) -> list[Config]:
         extra_args = item.get("extra_args", [])
         if not isinstance(extra_args, list) or not all(isinstance(arg, str) for arg in extra_args):
             raise ValueError(f"Config {name!r}: 'extra_args' must be a list of strings.")
-        env = item.get("env", {})
-        if not isinstance(env, dict):
-            raise ValueError(f"Config {name!r}: 'env' must be a JSON object.")
+        env = _config_object(item.get("env", {}), f"Config {name!r}: 'env'")
         configs.append(
             Config(
                 name=name,
