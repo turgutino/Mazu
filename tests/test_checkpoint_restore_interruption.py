@@ -4,14 +4,18 @@
 * an interrupted restore may leave code, memory, and skills out of step with each other, and
 * running restore again always repairs it, so the interruption is recoverable.
 
-This simulates a failure at step boundaries. It does not simulate the process being killed in the
-middle of writing a file (kill -9, power loss), which is not covered here.
+One additional test kills a real child process during a skill file copy. It does not
+simulate power loss or interruption of a SQLite write.
 """
 
 import json
+import multiprocessing
+import os
 import shutil
 import subprocess
 import types
+from functools import partial
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -141,6 +145,56 @@ def test_interrupted_restore_auto_recovers_on_next_start(tmp_path, step_number):
     assert next_start_manager.pending_restore() is None
     assert _observe(p) == ("A", ["m1"], ["s1"])
     assert [e["id"] for e in next_start_manager.list_checkpoints()] == [cp1]
+
+
+def _restore_until_partial_write(project, checkpoint_id, pipe):
+    """Spawn target. Block inside the open destination file until the parent kills us."""
+    def copy_skill(src, dst):
+        if Path(dst).name != "skill.py":
+            return shutil.copy2(src, dst)
+        with open(dst, "wb") as out:
+            out.write(Path(src).read_bytes()[:4])
+            out.flush()
+            os.fsync(out.fileno())
+            pipe.send("partial write")
+            pipe.recv()
+
+    with pipe, mock.patch.object(mgr, "shutil", wraps=shutil) as proxy:
+        proxy.copytree = partial(shutil.copytree, copy_function=copy_skill)
+        CheckpointManager(project).restore(checkpoint_id)
+
+
+def test_killed_skill_copy_recovers_on_next_start(tmp_path):
+    p, manager, cp1 = _state_a_then_b(tmp_path)
+    skill = p / ".mazu" / "skills" / "s1" / "skill.py"
+    original = skill.read_bytes()
+    assert len(original) > 4
+
+    ctx = multiprocessing.get_context("spawn")
+    parent, child = ctx.Pipe()
+    proc = ctx.Process(target=_restore_until_partial_write, args=(p, cp1, child))
+    with parent, child:
+        proc.start()
+        try:
+            child.close()
+            assert parent.poll(30), "restore never reached the skill write"
+            assert parent.recv() == "partial write"
+        finally:
+            if proc.is_alive():
+                proc.kill()
+            proc.join(timeout=10)
+        assert not proc.is_alive()
+        assert proc.exitcode != 0
+        proc.close()
+
+    assert manager.pending_restore() == cp1
+    assert skill.read_bytes() == original[:4]
+    for _ in range(2):  # first startup repairs the copy, the second stays clean
+        recovered = CheckpointManager(p)
+        assert recovered.pending_restore() is None
+        assert skill.read_bytes() == original
+        assert _observe(p) == ("A", ["m1"], ["s1"])
+        assert [entry["id"] for entry in recovered.list_checkpoints()] == [cp1]
 
 
 def test_auto_recover_false_exposes_pending_restore_without_mutating(tmp_path):
