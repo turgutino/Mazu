@@ -5,13 +5,27 @@ description: Follow a two-session example with scripted model replies, real Git 
 
 # Demo: a mistake, found and undone
 
-This walks through the scenario Mazu's checkpoint/memory system exists for: an agent makes a change that looks fine at the time, breaks something, and you find and undo exactly that change — without losing the good work that came before or after it, and without the same mistake happening again next time.
+## Short recording — restore a file and a decision
+
+[Watch the terminal recording](rollback.mp4) (27 seconds, silent). The commands run in a disposable project with a seeded memory and a small Python check. The command sequence and confirmation are scripted. Git and SQLite are real, and no model is called.
+
+| Step | What happens |
+| --- | --- |
+| Save | `mazu memory list` shows the decision to return 42. The check passes, then `mazu checkpoint` saves the state. |
+| Break | Change the code to return 0 and edit memory 1 to match. The check fails. `mazu checkpoint diff` shows the change to `value.py`. |
+| Recover | Confirm `mazu rollback` in the disposable project. The check passes again and a fresh `mazu memory list` shows the original decision. |
+
+Rollback discards changes made since the chosen checkpoint. Inspect the diff and back up files you need before confirming.
+
+## Longer walkthrough — trace a failing test
+
+In this example, a test catches a regression. We find the last working checkpoint, restore it, and save a reminder for the next session.
 
 **Every command and every line of output below is real** — run against an actual project, actual git history, and actual SQLite stores, not written from memory or invented for illustration. The one thing that *is* scripted (not live): the model's own responses, fed in as fixed, deterministic text instead of a real API call, so this walkthrough reproduces identically every time instead of depending on what a live model happens to say on a given day. Every Mazu mechanic driven by those responses — the git commits, the checkpoints, the SQLite writes, the test failures and passes — is genuinely real, not mocked.
 
 > **Captured on 2026-07-14.** Commands and flags below still exist, but exact output formatting (for example the `mazu timeline` lines, or the `[usage]` lines) may differ slightly in later versions. The model's replies were scripted so the walkthrough is reproducible; the git, checkpoint, and SQLite behavior is real. Since then Mazu also gained `mazu checkpoint show/diff`, branching runs, and `mazu bench`, none of which this walkthrough uses.
 
-## The setup
+### The setup
 
 A two-file project: `calc.py` with a `divide()` function that deliberately converts `ZeroDivisionError` into a clearer `ValueError`, and `test_calc.py` covering both the normal case and that error-message behavior.
 
