@@ -134,7 +134,8 @@ def run_trial(
     started = time.time()
     result: dict = {"task": task.id, "config": config.name, "repeat": repeat,
                     "passed": False, "error": None}
-    trial_dir = Path(tempfile.mkdtemp(prefix=f"bench-{task.id}-{config.name}-{repeat}-", dir=work_root))
+    # User-facing labels can contain path separators or reserved characters.
+    trial_dir = Path(tempfile.mkdtemp(prefix="bench-", dir=work_root))
     clone = trial_dir / "repo"
     trial_home = trial_dir / "home"
     try:

@@ -77,7 +77,35 @@ def test_load_configs(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps([{"name": "base"}, {"name": "x", "model": "m", "extra_args": ["--a"], "env": {"K": 1}}]))
     configs = load_configs(p)
+    assert configs[0].extra_args == () and configs[0].env == {}
     assert configs[1].extra_args == ("--a",) and configs[1].env == {"K": "1"}
+
+
+@pytest.mark.parametrize("bad", [None, [], {}, {"name": " "}, {"name": ["invalid"]}])
+def test_load_configs_requires_named_objects(tmp_path, bad):
+    path = tmp_path / "configs.json"
+    path.write_text(json.dumps([bad]))
+    with pytest.raises(ValueError, match="Config entry 1"):
+        load_configs(path)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("extra_args", "--verify"), ("extra_args", None), ("extra_args", ["--verify", 5]),
+    ("env", []), ("env", None), ("env", "KEY=val"),
+])
+def test_load_configs_rejects_bad_optional_fields(tmp_path, field, value):
+    path = tmp_path / "configs.json"
+    path.write_text(json.dumps([{"name": "good"}, {"name": "bad", field: value}]))
+    with pytest.raises(ValueError, match=f"bad.*{field}"):
+        load_configs(path)
+
+
+def test_trial_labels_do_not_become_paths(repo, tmp_path):
+    task = Task("suite/task", str(repo), "fix it", _verify_cmd())
+    result = run_trial(task, Config("team/model"), 0, tmp_path, run_agent=make_fake_agent(True))
+    assert result["passed"], result
+    assert result["task"] == "suite/task"
+    assert result["config"] == "team/model"
 
 
 def test_trial_passes_when_verify_passes_and_reads_cost(repo, tmp_path):
