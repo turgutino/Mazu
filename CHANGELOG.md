@@ -6,6 +6,7 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 - Added links to starter issues and version notes, a setup question template, and a release checklist (#23).
 - Fixed `mazu bench run` appending a new trial to the same line as the previous result when resuming a JSONL file without a final newline (#1).
+- Preserve other branches’ checkpoint data when rolling back the current branch (#7).
 
 ## 0.26.0 — Mission / Goal Engine, Browser Eye, Web Tools, SQLite Mini-KG & -51% Token Slim-Down (2026-12-27)
 
