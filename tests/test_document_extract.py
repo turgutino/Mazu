@@ -86,6 +86,24 @@ def test_docx_table_content_extracted():
     assert "Alice" in result and "30" in result
 
 
+def test_docx_keeps_tables_under_their_headings():
+    import docx
+
+    document = docx.Document()
+    for heading, port in [("Production", "443"), ("Development", "8080")]:
+        document.add_paragraph(heading)
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "port"
+        table.cell(0, 1).text = port
+    document.add_paragraph("End")
+    buf = io.BytesIO()
+    document.save(buf)
+
+    assert extract_document_text("ports.docx", buf.getvalue()).splitlines() == [
+        "Production", "port\t443", "Development", "port\t8080", "End",
+    ]
+
+
 def test_corrupted_docx_raises_clean_error():
     with pytest.raises(DocumentExtractionError, match="Could not read"):
         extract_document_text("broken.docx", b"this is not a real docx file")
