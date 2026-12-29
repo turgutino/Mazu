@@ -69,8 +69,11 @@ def test_default_mission_executor_wires_run_autonomous_signature(tmp_path: Path,
     store.close()
 
     runner = MissionQueueRunner(tmp_path, model="anthropic:claude-sonnet-5")
-    runner.start()
-    runner.join(timeout=15)
+    assert runner.start()
+    # A timed join can return while the worker is still checkpointing on
+    # Windows. Never treat an in-progress queue row as the final result.
+    runner.join(timeout=60)
+    assert not runner.is_running, "mission worker did not finish within 60 seconds"
 
     check = MissionQueueStore(tmp_path / ".mazu" / "mission_queue.db")
     items = check.list_missions()
