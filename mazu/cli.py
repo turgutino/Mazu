@@ -565,7 +565,7 @@ def chat(
 @click.option(
     "--keep-checkpoints",
     default=None,
-    type=int,
+    type=click.IntRange(min=0),
     help="Keep this many most-recent checkpoints on disk, pruning older ones automatically (default: 50).",
 )
 @click.option(
@@ -1386,7 +1386,7 @@ def checkpoint_compare_branches(run_id_a: str, run_id_b: str) -> None:
 @click.option(
     "--keep",
     default=None,
-    type=int,
+    type=click.IntRange(min=0),
     help="Keep this many most-recent checkpoints (default: 50). Git history is untouched — "
     "this only removes the redundant memory.db/skills/conversation.json copies.",
 )
