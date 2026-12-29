@@ -1,3 +1,8 @@
+---
+title: Trace and undo a coding mistake with Mazu
+description: Follow a two-session example with scripted model replies, real Git checkpoints, SQLite memory and a failing test.
+---
+
 # Demo: a mistake, found and undone
 
 This walks through the scenario Mazu's checkpoint/memory system exists for: an agent makes a change that looks fine at the time, breaks something, and you find and undo exactly that change — without losing the good work that came before or after it, and without the same mistake happening again next time.

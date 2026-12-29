@@ -1,0 +1,36 @@
+site_name: Mazu
+site_description: Run a terminal coding agent with persistent memory, Git checkpoints and rollback.
+site_url: https://turgutino.github.io/Mazu/
+repo_url: https://github.com/turgutino/Mazu
+repo_name: turgutino/Mazu
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  custom_dir: docs-theme
+  font: false
+  palette:
+    primary: teal
+    accent: deep orange
+  features:
+    - navigation.footer
+    - content.code.copy
+plugins:
+  - search
+markdown_extensions:
+  - tables
+  - fenced_code
+  - toc:
+      permalink: true
+exclude_docs: |
+  requirements.txt
+  ad_script.md
+  vscode-extension-design.md
+nav:
+  - First checkpoint: index.md
+  - Choose a model:
+      - Ollama and LM Studio: guides/local-models.md
+      - DeepSeek and cost limits: guides/deepseek.md
+  - Project memory and recovery: guides/memory-and-rollback.md
+  - Walkthrough: demo.md
+  - CLI reference: commands.md
+  - Benchmarking: benchmarks.md
