@@ -130,6 +130,22 @@ def test_suite_interleaves_appends_and_resumes(repo, tmp_path):
     assert len(more) == 4
 
 
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_resume_preserves_record_boundaries(repo, tmp_path, ending):
+    out = tmp_path / "results.jsonl"
+    task = Task("t1", str(repo), "p", _verify_cmd())
+    first = {"task": "t1", "config": "a", "repeat": 0}
+    original = json.dumps(first).encode() + ending
+    out.write_bytes(original)
+
+    assert run_suite([task], [Config("a")], 1, out, run_agent=make_fake_agent(True)) == []
+    assert out.read_bytes() == original
+    added = run_suite([task], [Config("a")], 3, out, run_agent=make_fake_agent(True), workers=2)
+    assert len(added) == 2
+    assert load_results(out) == [first, *added]
+    assert len(out.read_bytes().splitlines()) == 3
+
+
 def test_summary_and_report():
     rows = (
         [{"config": "a", "passed": True, "cost_usd": 0.1, "steps": 4}] * 3
