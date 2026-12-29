@@ -1763,6 +1763,8 @@ def memory_why(query: str, limit: int, use_global: bool) -> None:
             if e["semantic"] is not None:
                 score_str += f" semantic={e['semantic']:.2f}"
             score_str += f" combined={e['combined']:.2f}"
+            if e["reason"] == "linked":
+                score_str += " (linked)"
         click.echo(f"[{mark}] [{row['id']:>4}] ({row['category']}) {row['title']} — {score_str}")
 
 

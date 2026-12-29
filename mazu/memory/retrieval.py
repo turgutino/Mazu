@@ -218,6 +218,15 @@ def _render_within_budget(
     return lines, rendered_ids
 
 
+def _linked_neighbors(store: MemoryStore, query: str, ranked: list, floor_ids: set[int]) -> list:
+    """Expand the top three matches by one hop, excluding already selected rows."""
+    if not query or not ranked:
+        return []
+    seed_ids = [row["id"] for row in ranked[:3]]
+    seen_ids = floor_ids | {row["id"] for row in ranked}
+    return store.related_memories(seed_ids, exclude_ids=seen_ids, limit=3)
+
+
 def build_context_block(
     store: MemoryStore, query: str = "", limit: int = 15, root: Path | None = None
 ) -> str:
@@ -239,16 +248,9 @@ def build_context_block(
     # 1-hop zero-API graph expansion: pull active linked memories (e.g. a past
     # mistake or decision touching the same file as a top-ranked match) within
     # the exact same CONTEXT_CHAR_BUDGET so cost never increases.
-    linked_ids: set[int] = set()
-    if query and ranked:
-        seed_ids = [r["id"] for r in ranked[:3]]
-        seen_ids = floor_ids | {r["id"] for r in ranked}
-        neighbors = store.related_memories(seed_ids, exclude_ids=seen_ids, limit=3)
-        if neighbors:
-            linked_ids = {r["id"] for r in neighbors}
-            ranked = [*ranked, *neighbors]
-
-    ordered = _order_floor_and_ranked(floor_rows, ranked)
+    neighbors = _linked_neighbors(store, query, ranked, floor_ids)
+    linked_ids = {row["id"] for row in neighbors}
+    ordered = _order_floor_and_ranked(floor_rows, ranked + neighbors)
     if not ordered:
         return ""
 
@@ -322,8 +324,10 @@ def explain_retrieval(store: MemoryStore, query: str = "", limit: int = 15) -> l
     if not included_from_ranked and pool:
         included_from_ranked = pool[:limit]
 
-    ordered = _order_floor_and_ranked(floor_rows, included_from_ranked)
-    _, rendered_ids = _render_within_budget(ordered, floor_ids)
+    neighbors = _linked_neighbors(store, query, included_from_ranked, floor_ids)
+    linked_ids = {row["id"] for row in neighbors}
+    ordered = _order_floor_and_ranked(floor_rows, included_from_ranked + neighbors)
+    _, rendered_ids = _render_within_budget(ordered, floor_ids, linked_ids=linked_ids)
     rendered_ids_set = set(rendered_ids)
     candidate_ranked_ids = {row["id"] for row in included_from_ranked}
 
@@ -334,10 +338,17 @@ def explain_retrieval(store: MemoryStore, query: str = "", limit: int = 15) -> l
             {"row": row, "bm25": None, "semantic": None, "combined": None,
              "included": row["id"] in rendered_ids_set, "reason": reason}
         )
+    # Graph expansion can reach older rows beyond all_active()'s limit.
+    if neighbors:
+        scored_ids = {row["id"] for row in pool}
+        ranked.extend((row, None, None, None) for row in neighbors if row["id"] not in scored_ids)
+
     for row, bm25, semantic, combined in ranked:
         is_candidate = row["id"] in candidate_ranked_ids
         included = row["id"] in rendered_ids_set
-        if is_candidate and not included:
+        if row["id"] in linked_ids:
+            reason = "linked" if included else "cut for char budget"
+        elif is_candidate and not included:
             reason = "cut for char budget"
         elif is_candidate:
             reason = "ranked"
