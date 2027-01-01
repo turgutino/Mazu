@@ -20,7 +20,7 @@ The feature set below is implemented, tested, and documented in [README.md](READ
 | Measurement | `mazu bench`: repeatable task suites, fresh clone and throwaway HOME per trial, hidden-test verification, Wilson intervals, cost per solved task; two suites in `bench/` |
 | UX | `mazu setup`, `mazu doctor [--live] [--fix]`, `mazu config`, `--json` output with a versioned envelope, terminal UI, [demo walkthrough](docs/demo.md) |
 
-Not done from earlier plans: real streaming for Gemini (deferred until a live key can verify how the SDK delivers function-call chunks), structured per-file data for `checkpoint diff` (currently wraps `git diff --stat`), and an `examples/` directory.
+Not done from earlier plans: structured per-file data for `checkpoint diff` (currently wraps `git diff --stat`), and an `examples/` directory.
 
 ## Working toward now
 

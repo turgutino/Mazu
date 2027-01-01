@@ -321,32 +321,163 @@ def test_run_forced_tool_extracts_matching_call(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# run_turn_stream: must use the Provider base-class fallback, NOT a real
-# streaming implementation (deliberate scope decision -- see the class
-# docstring in gemini_provider.py for why).
+# Live Gemini streaming
 # ---------------------------------------------------------------------------
 
 
-def test_stream_uses_base_class_fallback_not_overridden():
-    assert "run_turn_stream" not in GeminiProvider.__dict__
-
-
-def test_stream_delivers_full_text_via_fallback(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "sk-fake")
+@pytest.fixture
+def streaming_provider():
     provider = GeminiProvider()
-    fake_client = MagicMock()
-    fake_client.models.generate_content.return_value = _make_response(
-        [types.Part.from_text(text="full answer")]
-    )
-    provider._client = fake_client
+    provider._client = MagicMock()
+    return provider
 
+
+def test_stream_delivers_visible_parts_before_advancing(streaming_provider):
     received = []
-    response = provider.run_turn_stream(
-        [{"role": "user", "content": "hi"}], "sys", [], "gemini-2.0-flash", on_delta=received.append
+    early = types.GenerateContentResponseUsageMetadata(prompt_token_count=10)
+    final = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=12, candidates_token_count=5, cached_content_token_count=7
     )
 
-    assert received == ["full answer"]
+    def chunks():
+        yield _make_response([types.Part(text="plan", thought=True)], early)
+        assert received == []
+        yield _make_response([types.Part(text="ning", thought=True), types.Part(text="Hel")])
+        assert received == ["Hel"]
+        yield types.GenerateContentResponse(candidates=[types.Candidate()])
+        yield _make_response([types.Part(text="lo"), types.Part(text="!"), types.Part(text="")])
+        assert received == ["Hel", "lo", "!"]
+        yield types.GenerateContentResponse(usage_metadata=final)
+        yield types.GenerateContentResponse()
+
+    models = streaming_provider._client.models
+    models.generate_content_stream.return_value = chunks()
+    messages = [{"role": "user", "content": "hi"}]
+    tool = {"name": "read", "description": "read file", "input_schema": {}}
+    response = streaming_provider.run_turn_stream(
+        messages, "sys", [tool], "gemini-3-flash", received.append, effort="high"
+    )
+    assert response.content == [
+        {"type": "reasoning", "text": "planning"},
+        {"type": "text", "text": "Hello!"},
+    ]
     assert response.stop_reason == "end_turn"
+    assert response.usage == {
+        "input_tokens": 12,
+        "output_tokens": 5,
+        "cached_content_token_count": 7,
+    }
+    request = models.generate_content_stream.call_args.kwargs
+    assert request["model"] == "gemini-3-flash"
+    assert request["contents"] == _to_gemini_contents(messages)
+    assert request["config"].system_instruction == "sys"
+    assert request["config"].tools == _to_gemini_tools([tool])
+    assert request["config"].thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    models.generate_content.assert_not_called()
+
+
+@pytest.mark.parametrize("metadata_only", [False, True])
+def test_stream_without_content(streaming_provider, metadata_only):
+    usage = types.GenerateContentResponseUsageMetadata(prompt_token_count=8)
+    chunks = [types.GenerateContentResponse(usage_metadata=usage)] if metadata_only else []
+    streaming_provider._client.models.generate_content_stream.return_value = iter(chunks)
+    received = []
+    result = streaming_provider.run_turn_stream([], "", [], "model", received.append)
+    assert received == []
+    assert result.stop_reason == "end_turn"
+    assert result.content == []
+    expected = {"input_tokens": 8, "output_tokens": 0, "cached_content_token_count": 0}
+    assert result.usage == (expected if metadata_only else {})
+
+
+def test_stream_matches_complete_tool_calls(streaming_provider):
+    def call(path, call_id=None):
+        return types.Part(function_call=types.FunctionCall(id=call_id, name="read", args={"path": path}))
+
+    parts = [types.Part(text="Checking"), call("a", "explicit"), call("b"), call("c")]
+    models = streaming_provider._client.models
+    models.generate_content.return_value = _make_response(parts)
+    models.generate_content_stream.return_value = iter(
+        [
+            _make_response([types.Part(text="Check")]),
+            _make_response([types.Part(text="ing"), parts[1]]),
+            _make_response(parts[2:]),
+        ]
+    )
+    received = []
+    result = streaming_provider.run_turn_stream([], "", [], "model", received.append)
+    assert result == streaming_provider.run_turn([], "", [], "model")
+    assert received == ["Check", "ing"]
+    assert result.stop_reason == "tool_use"
+    assert [block["id"] for block in result.content[1:]] == ["explicit", "read_2", "read_3"]
+    assert [block["input"]["path"] for block in result.content[1:]] == ["a", "b", "c"]
+
+
+def test_stream_combines_arguments_for_same_call_id(streaming_provider):
+    streaming_provider._client.models.generate_content_stream.return_value = (
+        _make_response(
+            [
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="one",
+                        name="write",
+                        args=args,
+                    )
+                )
+            ]
+        )
+        for args in ({"path": "x"}, {"content": "hello"})
+    )
+    received = []
+    result = streaming_provider.run_turn_stream([], "", [], "model", received.append)
+    assert received == []
+    assert result.content == [
+        {
+            "type": "tool_use",
+            "id": "one",
+            "name": "write",
+            "input": {"path": "x", "content": "hello"},
+        }
+    ]
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_stream_retries_only_before_visible_text(streaming_provider, monkeypatch, visible):
+    from mazu.llm import client
+
+    monkeypatch.setattr(client, "_resolve_provider", lambda _: ("gemini", streaming_provider, "model"))
+    monkeypatch.setattr(client.time, "sleep", lambda _: None)
+
+    def interrupted():
+        yield _make_response([types.Part(text="first", thought=not visible)])
+        raise _make_api_error(503)
+
+    stream = streaming_provider._client.models.generate_content_stream
+    stream.side_effect = [interrupted(), iter([_make_response([types.Part(text="retry")])])]
+    received = []
+    if visible:
+        with pytest.raises(MazuTransientError):
+            client.run_turn_stream([], "", [], received.append)
+        assert received == ["first"]
+        assert stream.call_count == 1
+    else:
+        result = client.run_turn_stream([], "", [], received.append)
+        assert result.content == [{"type": "text", "text": "retry"}]
+        assert received == ["retry"]
+        assert stream.call_count == 2
+
+
+def test_stream_maps_open_error_and_propagates_callback_error(streaming_provider):
+    stream = streaming_provider._client.models.generate_content_stream
+    stream.side_effect = _make_api_error(429)
+    with pytest.raises(MazuRateLimitError):
+        streaming_provider.run_turn_stream([], "", [], "model", print)
+
+    stream.side_effect = None
+    stream.return_value = iter([_make_response([types.Part(text="hi")])])
+    callback = MagicMock(side_effect=ValueError("callback failed"))
+    with pytest.raises(ValueError, match="callback failed"):
+        streaming_provider.run_turn_stream([], "", [], "model", callback)
 
 
 # ---------------------------------------------------------------------------

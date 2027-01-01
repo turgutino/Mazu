@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable, Iterable
 
 from mazu.llm.error_mapping import _CONTEXT_LENGTH_HINTS
 from mazu.llm.errors import (
@@ -96,30 +97,60 @@ def _to_gemini_contents(messages: list[dict]):
 
 
 def _parse_gemini_response(response) -> AgentResponse:
+    return _parse_gemini_chunks([response])
+
+
+def _parse_gemini_chunks(
+    chunks: Iterable, on_delta: Callable[[str], None] | None = None,
+) -> AgentResponse:
+    """Normalize a single response or a live stream into the same ordered blocks."""
     content_blocks = []
-    candidates = response.candidates or []
-    parts = candidates[0].content.parts if candidates and candidates[0].content else []
-    for part in parts or []:
-        if part.text:
-            content_blocks.append({"type": "text", "text": part.text})
-        elif part.function_call:
-            fc = part.function_call
-            content_blocks.append(
-                {
-                    # Gemini doesn't assign its own call id the way Anthropic/OpenAI do;
-                    # synthesize one so downstream tool_result matching (which keys off
-                    # this id) still works. Name+index is unique within a single turn,
-                    # which is all that's needed since ids never need to survive past it.
+    usage_obj = None
+    calls_by_id = {}
+    fragments = []
+
+    def flush_text():
+        if fragments:
+            content_blocks[-1]["text"] = "".join(fragments)
+            fragments.clear()
+
+    for chunk in chunks:
+        # Counts are cumulative and the last chunk may contain only metadata.
+        if chunk.usage_metadata is not None:
+            usage_obj = chunk.usage_metadata
+        candidates = chunk.candidates or []
+        if not candidates or not candidates[0].content:
+            continue
+        for part in candidates[0].content.parts or []:
+            if part.text:
+                kind = "reasoning" if getattr(part, "thought", False) else "text"
+                if kind == "text" and on_delta is not None:
+                    on_delta(part.text)
+                if not fragments or content_blocks[-1]["type"] != kind:
+                    flush_text()
+                    content_blocks.append({"type": kind})
+                fragments.append(part.text)
+            elif part.function_call:
+                flush_text()
+                fc = part.function_call
+                # Only an explicit call ID can identify a continuation. Two
+                # parallel calls to the same function may both omit their ID.
+                if fc.id and fc.id in calls_by_id:
+                    calls_by_id[fc.id]["input"].update(fc.args or {})
+                    continue
+                block = {
                     "type": "tool_use",
                     "id": fc.id or f"{fc.name}_{len(content_blocks)}",
                     "name": fc.name,
                     "input": dict(fc.args or {}),
                 }
-            )
+                if fc.id:
+                    calls_by_id[fc.id] = block
+                content_blocks.append(block)
+    flush_text()
 
     stop_reason = "tool_use" if any(b["type"] == "tool_use" for b in content_blocks) else "end_turn"
 
-    usage_obj = response.usage_metadata
     usage = {}
     if usage_obj is not None:
         usage = {
@@ -171,18 +202,17 @@ def _classify_gemini_error(error: Exception) -> MazuAPIError:
     return MazuAPIError(message)
 
 
-class GeminiProvider(Provider):
-    """Deliberately does NOT override run_turn_stream -- unlike Anthropic's
-    stream()/get_final_message() pattern (which reuses the exact same response
-    parsing as the non-streaming path, verified safe) or OpenAI's well-documented
-    incremental function-call-argument deltas, Gemini's chunk-level behavior for
-    function calls during streaming wasn't something that could be verified
-    correct from static SDK inspection alone. Falls back to Provider's default
-    (call run_turn, deliver the full text to on_delta once) -- fully correct,
-    just without a live typing effect. Revisit with real streaming once that
-    chunk behavior can be verified against the live API.
-    """
+def _turn_config(system: str, tools: list[dict], effort: str | None):
+    from google.genai import types
 
+    return types.GenerateContentConfig(
+        system_instruction=system,
+        tools=_to_gemini_tools(tools),
+        thinking_config=_thinking_config(effort),
+    )
+
+
+class GeminiProvider(Provider):
     supports_reasoning_effort = True
 
     def __init__(self):
@@ -224,21 +254,35 @@ class GeminiProvider(Provider):
         effort: str | None = None,
     ) -> AgentResponse:
         client = self._get_client()
-        from google.genai import types
-
         try:
             response = client.models.generate_content(
                 model=model,
                 contents=_to_gemini_contents(messages),
-                config=types.GenerateContentConfig(
-                    system_instruction=system,
-                    tools=_to_gemini_tools(tools),
-                    thinking_config=_thinking_config(effort),
-                ),
+                config=_turn_config(system, tools, effort),
             )
         except Exception as e:
             raise _classify_gemini_error(e) from e
         return _parse_gemini_response(response)
+
+    def run_turn_stream(
+        self, messages: list[dict], system: str, tools: list[dict], model: str,
+        on_delta: Callable[[str], None], effort: str | None = None,
+    ) -> AgentResponse:
+        client = self._get_client()
+
+        def chunks():
+            # SDK errors can surface when opening or advancing the stream.
+            # Keep the caller's callback outside this exception boundary.
+            try:
+                yield from client.models.generate_content_stream(
+                    model=model,
+                    contents=_to_gemini_contents(messages),
+                    config=_turn_config(system, tools, effort),
+                )
+            except Exception as e:
+                raise _classify_gemini_error(e) from e
+
+        return _parse_gemini_chunks(chunks(), on_delta)
 
     def run_forced_tool(
         self, messages: list[dict], system: str, tool: dict, model: str

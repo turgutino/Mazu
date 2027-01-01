@@ -4,6 +4,8 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 ## Unreleased
 
+- Stream Gemini replies in chat and on the web while keeping thought summaries separate from visible text (#45).
+
 - Keep Word tables under their original headings when extracting DOCX text (#12).
 - Added links to starter issues and version notes, a setup question template, and a release checklist (#23).
 - Added an offline checkpoint quick start and fixed repository links in the PyPI description (#17, #19).
