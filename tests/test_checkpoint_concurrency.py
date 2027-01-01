@@ -123,6 +123,8 @@ def test_lock_released_after_holder_process_is_killed(tmp_path: Path):
     finally:
         if proc.poll() is None:
             proc.kill()
+            proc.wait(timeout=10)
+        proc.stdout.close()
 
 
 def test_lock_timeout_raises_when_never_released(tmp_path: Path):

@@ -3,7 +3,8 @@ import os
 import shutil
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 from mazu.checkpoint.store import CheckpointIndex
@@ -23,13 +24,36 @@ def _backup_sqlite(src_path: Path, dst_path: Path) -> None:
     flight on the source at the exact moment of the checkpoint; the backup API
     produces a consistent snapshot even under concurrent writes.
     """
-    src_conn = sqlite3.connect(src_path)
-    dst_conn = sqlite3.connect(dst_path)
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
+    with closing(sqlite3.connect(src_path)) as src, closing(sqlite3.connect(dst_path)) as dst:
+        src.backup(dst)
+
+
+def _sidecars(db: Path) -> list[Path]:
+    return [db.with_name(db.name + suffix) for suffix in ("-wal", "-shm", "-journal")]
+
+
+def _copy_skill(src, dst):
+    shutil.copyfile(src, dst)
+    with open(dst, "r+b") as copied:
+        os.fsync(copied.fileno())
+    shutil.copystat(src, dst)
+    return dst
+
+
+def _remove_tree(path: Path) -> None:
+    if path.is_symlink():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _sync_directory(path: Path) -> None:
+    if os.name != "nt":
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 class CheckpointManager:
@@ -52,7 +76,15 @@ class CheckpointManager:
         self.skills_dir = root / ".mazu" / "skills"
         self.retention = retention
         self._restore_marker_path = self.checkpoints_dir / ".restore_in_progress"
-        if auto_recover and self._restore_marker_path.exists():
+        self._staged_db = self.memory_db_path.with_name("memory.db.restore.tmp")
+        self._staged_skills = self.skills_dir.with_name("skills.restore.tmp")
+        self._old_skills = self.skills_dir.with_name("skills.old.tmp")
+        self._scratch_files = (
+            self._staged_db, *_sidecars(self._staged_db), self._restore_marker_path.with_suffix(".tmp"),
+        )
+        if auto_recover and any(path.exists() for path in (
+            self._restore_marker_path, self._staged_skills, self._old_skills, *self._scratch_files,
+        )):
             self.recover_interrupted_restore()
 
     def pending_restore(self) -> str | None:
@@ -72,22 +104,63 @@ class CheckpointManager:
     def _write_restore_marker(self, checkpoint_id: str) -> None:
         self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
         tmp_path = self._restore_marker_path.with_suffix(".tmp")
-        tmp_path.write_text(
-            json.dumps(
-                {
-                    "checkpoint_id": checkpoint_id,
-                    "started_at": datetime.now(timezone.utc).isoformat(),
-                }
-            ),
-            encoding="utf-8",
-        )
+        with tmp_path.open("w", encoding="utf-8") as marker:
+            json.dump(
+                {"checkpoint_id": checkpoint_id, "started_at": datetime.now(UTC).isoformat()},
+                marker,
+            )
+            marker.flush()
+            os.fsync(marker.fileno())
         os.replace(tmp_path, self._restore_marker_path)
+        _sync_directory(self.checkpoints_dir)
+
+    def _clean_restore_files(self) -> None:
+        """Under the index lock, never promote a potentially incomplete copy."""
+        if self._old_skills.exists():
+            if self.skills_dir.exists():
+                _remove_tree(self._old_skills)
+            else:
+                os.replace(self._old_skills, self.skills_dir)
+        _remove_tree(self._staged_skills)
+        for path in self._scratch_files:
+            path.unlink(missing_ok=True)
+
+    def _restore_memory(self, snapshot: Path) -> None:
+        from mazu.memory.store import MemoryStore
+
+        _backup_sqlite(snapshot, self._staged_db)
+        with self._staged_db.open("r+b") as staged:
+            os.fsync(staged.fileno())
+        with MemoryStore.pause_for_restore(self.memory_db_path):
+            # Let SQLite recover hot journals and checkpoint WAL before removing
+            # sidecars. A busy database must fail with the marker still intact.
+            sidecars = _sidecars(self.memory_db_path)
+            if self.memory_db_path.exists() and any(path.exists() for path in sidecars):
+                with closing(sqlite3.connect(self.memory_db_path, timeout=0)) as live:
+                    live.execute("PRAGMA journal_mode=DELETE").fetchone()
+                    # An unchanged journal mode alone does not exclude a writer.
+                    live.execute("BEGIN EXCLUSIVE")
+                    live.rollback()
+            for path in sidecars:
+                path.unlink(missing_ok=True)
+            os.replace(self._staged_db, self.memory_db_path)
+            _sync_directory(self.memory_db_path.parent)
+
+    def _restore_skills(self, snapshot: Path) -> None:
+        if snapshot.exists():
+            shutil.copytree(snapshot, self._staged_skills, copy_function=_copy_skill)
+            for directory, _, _ in os.walk(self._staged_skills, topdown=False):
+                _sync_directory(Path(directory))
+        if self.skills_dir.exists():
+            os.replace(self.skills_dir, self._old_skills)
+        if self._staged_skills.exists():
+            os.replace(self._staged_skills, self.skills_dir)
+        _sync_directory(self.skills_dir.parent)
+        _remove_tree(self._old_skills)
 
     def _clear_restore_marker(self) -> None:
-        try:
-            self._restore_marker_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        self._restore_marker_path.unlink(missing_ok=True)
+        _sync_directory(self.checkpoints_dir)
 
     def recover_interrupted_restore(self) -> dict | None:
         """Detects a `.restore_in_progress` marker left behind by a previously
@@ -96,13 +169,10 @@ class CheckpointManager:
         result dict if recovery ran, or None if there was nothing to recover (or if
         the marker was stale/corrupt, in which case it is cleaned up).
         """
-        if not self._restore_marker_path.exists():
-            return None
         with self.index.locked():
-            if not self._restore_marker_path.exists():
-                return None
             checkpoint_id = self.pending_restore()
             if checkpoint_id is None or self.index.get(checkpoint_id) is None:
+                self._clean_restore_files()
                 self._clear_restore_marker()
                 return None
             return self.restore(checkpoint_id)
@@ -257,7 +327,7 @@ class CheckpointManager:
             entry = {
                 "id": checkpoint_id,
                 "step": next_num,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": datetime.now(UTC).isoformat(),
                 "git_commit": commit_hash,
                 "trigger": trigger,
                 "summary": summary or trigger,
@@ -591,17 +661,11 @@ class CheckpointManager:
                 )
 
             checkpoint_dir = self.checkpoints_dir / entry["id"]
+            self._clean_restore_files()
             snapshot_db = checkpoint_dir / "memory.db"
             if snapshot_db.exists():
-                _backup_sqlite(snapshot_db, self.memory_db_path)
-
-            # Skills live in .mazu/, which is gitignored, so `git clean -fd` above never
-            # touches them — they need their own restore, mirroring the memory.db handling.
-            if self.skills_dir.exists():
-                shutil.rmtree(self.skills_dir)
-            snapshot_skills = checkpoint_dir / "skills"
-            if snapshot_skills.exists():
-                shutil.copytree(snapshot_skills, self.skills_dir)
+                self._restore_memory(snapshot_db)
+            self._restore_skills(checkpoint_dir / "skills")
 
             conversation_path = checkpoint_dir / "conversation.json"
             messages = (

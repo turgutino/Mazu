@@ -4,17 +4,17 @@
 * an interrupted restore may leave code, memory, and skills out of step with each other, and
 * running restore again always repairs it, so the interruption is recoverable.
 
-One additional test kills a real child process during a skill file copy. It does not
-simulate power loss or interruption of a SQLite write.
+Spawned children also exit during staging and publication, without Python cleanup.
 """
 
 import json
 import multiprocessing
 import os
 import shutil
+import sqlite3
 import subprocess
 import types
-from functools import partial
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -29,14 +29,14 @@ STEPS = [
     "git reset --hard",
     "git clean -fd",
     "memory.db restore",
-    "skills delete",
     "skills copy",
+    "old skills cleanup",
     "read conversation",
     "truncate index",
 ]
 # Steps whose interruption leaves code, memory, and skills in different eras. Pinned so a change in
 # restore()'s order is noticed: update this set only after thinking about what the new order means.
-MIXED_AFTER_INTERRUPTION = {2, 3, 4, 5}
+MIXED_AFTER_INTERRUPTION = {2, 3, 4}
 
 
 class Interrupted(RuntimeError):
@@ -159,8 +159,7 @@ def _restore_until_partial_write(project, checkpoint_id, pipe):
             pipe.send("partial write")
             pipe.recv()
 
-    with pipe, mock.patch.object(mgr, "shutil", wraps=shutil) as proxy:
-        proxy.copytree = partial(shutil.copytree, copy_function=copy_skill)
+    with pipe, mock.patch.object(mgr, "_copy_skill", copy_skill):
         CheckpointManager(project).restore(checkpoint_id)
 
 
@@ -188,7 +187,9 @@ def test_killed_skill_copy_recovers_on_next_start(tmp_path):
         proc.close()
 
     assert manager.pending_restore() == cp1
-    assert skill.read_bytes() == original[:4]
+    assert skill.read_bytes() == original
+    assert (p / ".mazu/skills.restore.tmp/s1/skill.py").read_bytes() == original[:4]
+    assert (p / ".mazu/skills/s2").exists()
     for _ in range(2):  # first startup repairs the copy, the second stays clean
         recovered = CheckpointManager(p)
         assert recovered.pending_restore() is None
@@ -228,3 +229,151 @@ def test_stale_or_corrupt_restore_marker_is_cleaned_up_safely(tmp_path):
     assert not marker.exists()
     assert fresh2.pending_restore() is None
     assert _observe(p) == ("B", ["m1", "m2"], ["s1", "s2"])
+
+
+def _exit_during_restore(project, checkpoint_id, point):
+    """Spawn target: exit without unwinding any finally blocks."""
+    manager = CheckpointManager(project)
+    if point == "db":
+        def backup(src, dst):
+            def stop_after_page(status, remaining, total):
+                if 0 < remaining < total:
+                    os._exit(9)
+
+            with closing(sqlite3.connect(src)) as source, closing(sqlite3.connect(dst)) as target:
+                source.backup(target, pages=1, progress=stop_after_page)
+
+        mgr._backup_sqlite = backup
+    elif point == "skills":
+        replace = os.replace
+
+        def stop_between_renames(src, dst):
+            replace(src, dst)
+            if Path(dst).name == "skills.old.tmp":
+                os._exit(9)
+
+        os.replace = stop_between_renames
+    elif point == "marker":
+        manager._clear_restore_marker = lambda: os._exit(9)
+    elif point == "wal":
+        conn = sqlite3.connect(manager.memory_db_path)
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        conn.execute("UPDATE memories SET title='stale'")
+        conn.commit()
+        os._exit(9)
+    manager.restore(checkpoint_id)
+
+
+def _crash(project, checkpoint_id, point):
+    ctx = multiprocessing.get_context("spawn")
+    proc = ctx.Process(target=_exit_during_restore, args=(project, checkpoint_id, point))
+    proc.start()
+    try:
+        proc.join(timeout=30)
+        assert proc.exitcode == 9
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+        proc.close()
+
+
+def _check_database(path):
+    assert path.is_file()
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+@pytest.mark.parametrize("point", ["db", "skills", "marker"])
+def test_abrupt_exit_replays_restore(tmp_path, point):
+    project, manager, cp1 = _state_a_then_b(tmp_path)
+    state = project / ".mazu"
+    _crash(project, cp1, point)
+    assert manager.pending_restore() == cp1
+    _check_database(manager.memory_db_path)
+    if point == "db":
+        assert (state / "memory.db.restore.tmp").exists()
+        assert _observe(project) == ("A", ["m1", "m2"], ["s1", "s2"])
+    elif point == "skills":
+        assert (state / "skills.old.tmp/s2").is_dir()
+        assert (state / "skills.restore.tmp/s1").is_dir()
+        assert not manager.skills_dir.exists()
+    else:
+        assert [entry["id"] for entry in manager.list_checkpoints()] == [cp1]
+
+    for _ in range(2):
+        fresh = CheckpointManager(project)
+        assert fresh.pending_restore() is None
+        assert not list(state.glob("*.tmp*"))
+        _check_database(fresh.memory_db_path)
+        assert _observe(project) == ("A", ["m1"], ["s1"])
+        assert [entry["id"] for entry in fresh.list_checkpoints()] == [cp1]
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True)
+        assert head.strip() == fresh.list_checkpoints()[0]["git_commit"]
+
+
+def test_restore_discards_crashed_writer_wal(tmp_path):
+    project, manager, cp1 = _state_a_then_b(tmp_path)
+    _crash(project, cp1, "wal")
+    assert (project / ".mazu/memory.db-wal").stat().st_size > 0
+    manager.restore(cp1)
+    assert not list((project / ".mazu").glob("memory.db-*"))
+    _check_database(manager.memory_db_path)
+    assert _observe(project) == ("A", ["m1"], ["s1"])
+
+
+def test_open_store_reads_restored_database(tmp_path):
+    project, manager, cp1 = _state_a_then_b(tmp_path)
+    with closing(MemoryStore(manager.memory_db_path)) as store:
+        manager.restore(cp1)
+        assert [row["title"] for row in store.all_active()] == ["m1"]
+        store.add(category="fact", title="m3", body="new", source="explicit", session_id="s")
+    assert _observe(project) == ("A", ["m1", "m3"], ["s1"])
+
+
+@pytest.mark.parametrize("live_present", [True, False])
+def test_orphan_cleanup_preserves_complete_skills(tmp_path, live_present):
+    project, manager, _ = _state_a_then_b(tmp_path)
+    state = project / ".mazu"
+    old = state / "skills.old.tmp"
+    if live_present:
+        old.mkdir()
+    else:
+        manager.skills_dir.rename(old)
+    (state / "skills.restore.tmp").mkdir()
+    (state / "memory.db.restore.tmp").write_bytes(b"partial")
+    (state / "memory.db.restore.tmp-journal").touch()
+    CheckpointManager(project, auto_recover=False)
+    assert old.exists()
+    CheckpointManager(project)
+    assert not list(state.glob("*.tmp*"))
+    assert _observe(project) == ("B", ["m1", "m2"], ["s1", "s2"])
+
+
+def test_restore_preserves_pending_transaction_until_retry(tmp_path):
+    project, manager, cp1 = _state_a_then_b(tmp_path)
+    with closing(MemoryStore(manager.memory_db_path)) as store:
+        store.conn.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="active transaction"):
+            manager.restore(cp1)
+        assert store.conn.in_transaction
+        assert manager.pending_restore() == cp1
+        store.conn.rollback()
+    CheckpointManager(project)
+    assert _observe(project) == ("A", ["m1"], ["s1"])
+
+
+def test_restore_leaves_busy_sqlite_journal_intact(tmp_path):
+    project, manager, cp1 = _state_a_then_b(tmp_path)
+    with closing(sqlite3.connect(manager.memory_db_path)) as writer:
+        writer.execute("PRAGMA journal_mode=DELETE")
+        writer.execute("UPDATE memories SET title='pending'")
+        journal = project / ".mazu/memory.db-journal"
+        assert journal.exists()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            manager.restore(cp1)
+        assert journal.exists()
+        assert manager.pending_restore() == cp1
+        writer.rollback()
+    CheckpointManager(project)
+    assert _observe(project) == ("A", ["m1"], ["s1"])

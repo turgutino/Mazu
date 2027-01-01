@@ -7,6 +7,7 @@ run_autonomous wiring that ties a fork into a brand-new run.
 """
 
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -351,6 +352,7 @@ def test_run_store_start_accepts_lineage_kwargs(tmp_path):
     )
 
     row = store.get("fork-run")
+    store.close()
     assert row["origin_checkpoint_id"] == "cp_000002"
     assert row["parent_run_id"] == "original-run"
     assert row["branch_name"] == "exp-1"
@@ -363,6 +365,7 @@ def test_run_store_start_without_lineage_kwargs_defaults_to_null(tmp_path):
     store.start("r1", "task", "deepseek:deepseek-chat", 15, 1, False, None, None, False)
 
     row = store.get("r1")
+    store.close()
     assert row["origin_checkpoint_id"] is None
     assert row["parent_run_id"] is None
     assert row["branch_name"] is None
@@ -396,6 +399,7 @@ def test_run_store_migrates_lineage_columns_onto_a_pre_existing_db(tmp_path):
 
     store = RunStore(db_path)  # must not raise
     row = store.get("old-run")
+    store.close()
     assert row["task"] == "legacy task"
     assert row["origin_checkpoint_id"] is None  # migrated column, NULL for pre-existing rows
 
@@ -415,6 +419,7 @@ def test_usage_summary_session_id_filter_scopes_to_one_run(tmp_path):
     assert summary_a["total_cost"] == pytest.approx(0.01)
 
     summary_all = store.summary()
+    store.close()
     assert summary_all["total_calls"] == 2
 
 
@@ -423,6 +428,7 @@ def test_usage_summary_unknown_session_id_is_empty(tmp_path):
     store.log("run", "run-a", "anthropic", "claude-sonnet-5", 100, 50, 0.01)
 
     summary = store.summary(session_id="no-such-run")
+    store.close()
     assert summary["total_calls"] == 0
     assert summary["total_cost"] == 0.0
 
@@ -454,7 +460,8 @@ def test_fork_run_starts_a_new_session_and_run_store_row(tmp_path, monkeypatch):
 
     # run_autonomous closes run_store itself in its finally block -- reopen against
     # the same file to inspect the persisted row, matching test_run_report_resume.py.
-    row = RunStore(tmp_path / "runs.db").get("fork-run")
+    with closing(RunStore(tmp_path / "runs.db")) as reopened:
+        row = reopened.get("fork-run")
     assert row is not None  # is_fork must NOT skip run_store.start() the way true resume does
     assert row["origin_checkpoint_id"] == "cp_000002"
     assert row["parent_run_id"] == "original-run"
