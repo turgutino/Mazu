@@ -99,6 +99,54 @@ def test_usage_shows_logged_spend(tmp_path, monkeypatch):
     assert "0.0121" in result.output  # total = 0.0105 + 0.0016
 
 
+def test_checkpoint_list_json_empty_and_populated(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    empty = runner.invoke(main, ["checkpoint", "list", "--json"])
+    assert empty.exit_code == 0, empty.output
+    assert json.loads(empty.output) == []
+
+    snap = runner.invoke(main, ["checkpoint"])
+    assert snap.exit_code == 0, snap.output
+
+    populated = runner.invoke(main, ["checkpoint", "list", "--json"])
+    assert populated.exit_code == 0, populated.output
+    data = json.loads(populated.output)
+    assert isinstance(data, list) and len(data) == 1
+    assert data[0]["id"] == "cp_000001"
+
+
+def test_usage_json_empty_and_populated(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    empty = runner.invoke(main, ["usage", "--json"])
+    assert empty.exit_code == 0, empty.output
+    empty_data = json.loads(empty.output)
+    assert empty_data["total_calls"] == 0
+
+    store = UsageStore(_usage_db_path())
+    store.log("chat", "s1", "anthropic", "claude-sonnet-5", 1000, 500, 0.0105)
+    store.log("run", "s2", "deepseek", "deepseek-chat", 2000, 1000, 0.0016)
+    store.close()
+
+    populated = runner.invoke(main, ["usage", "--json"])
+    assert populated.exit_code == 0, populated.output
+    data = json.loads(populated.output)
+    assert data["total_calls"] == 2
+    assert len(data["by_model"]) == 2
+    assert data["total_cost"] == pytest.approx(0.0121)
+
+    filtered = runner.invoke(main, ["usage", "--command", "chat", "--json"])
+    assert filtered.exit_code == 0, filtered.output
+    filtered_data = json.loads(filtered.output)
+    assert filtered_data["total_calls"] == 1
+    assert filtered_data["by_model"][0]["model"] == "claude-sonnet-5"
+
+
 def test_usage_shows_cache_token_summary_when_present(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     store = UsageStore(_usage_db_path())
