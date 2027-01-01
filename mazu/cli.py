@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import sys
 import uuid
 from pathlib import Path
@@ -1179,11 +1180,18 @@ def checkpoint(ctx: click.Context) -> None:
 
 
 @checkpoint.command("list")
-def checkpoint_list() -> None:
+@click.option(
+    "--json", "as_json", is_flag=True, default=False,
+    help="Emit machine-readable JSON instead of formatted text.",
+)
+def checkpoint_list(as_json: bool) -> None:
     """List all checkpoints for the current project, most recent last."""
     root = Path.cwd()
     checkpoint_manager = CheckpointManager(root)
     entries = checkpoint_manager.list_checkpoints()
+    if as_json:
+        click.echo(json.dumps(entries, indent=2))
+        return
     if not entries:
         click.echo("No checkpoints yet.")
         return
@@ -1486,13 +1494,21 @@ def branch_from(checkpoint_id: str, branch_name: str) -> None:
     default=None,
     help="Only include calls tagged with this command (e.g. 'curator', 'run', 'chat', 'council').",
 )
-def usage_cmd(since_days: int | None, command_filter: str | None) -> None:
+@click.option(
+    "--json", "as_json", is_flag=True, default=False,
+    help="Emit machine-readable JSON instead of formatted text.",
+)
+def usage_cmd(since_days: int | None, command_filter: str | None, as_json: bool) -> None:
     """Show estimated API spend across every mazu session (all projects, all
     providers) — approximate, based on the same built-in pricing table --max-cost
     uses, not a real billing figure."""
     store = UsageStore(_usage_db_path())
     summary = store.summary(since_days=since_days, command=command_filter)
     store.close()
+
+    if as_json:
+        click.echo(json.dumps(summary, indent=2))
+        return
 
     if summary["total_calls"] == 0:
         click.echo("No usage recorded yet.")
