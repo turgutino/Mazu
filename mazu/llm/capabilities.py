@@ -72,9 +72,7 @@ REAL_STREAMING: dict[str, bool] = {
     "anthropic": True,
     "openai": True,
     "deepseek": True,
-    "gemini": False,  # see GeminiProvider's docstring: chunk-level function-call
-    # behavior isn't verifiable from static SDK inspection alone; deferred until it
-    # can be checked against the live API.
+    "gemini": True,
     "local": True,  # same OpenAICompatibleProvider code path as openai/deepseek
 }
 

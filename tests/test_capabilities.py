@@ -72,7 +72,7 @@ def test_streaming_and_tool_use_reflect_the_provider_tables():
 
     gemini_default = _PROVIDER_DEFAULT_MODELS["gemini"]
     gemini_row = rows[gemini_default]
-    assert gemini_row.streaming is False  # documented as deferred, not yet verified
+    assert gemini_row.streaming is True
     assert gemini_row.tool_use is True
 
 
