@@ -4,6 +4,8 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 ## Unreleased
 
+- Stage memory and skills during checkpoint rollback and recover interrupted swaps on startup (#43).
+
 - Stream Gemini replies in chat and on the web while keeping thought summaries separate from visible text (#45).
 
 - Keep Word tables under their original headings when extracting DOCX text (#12).

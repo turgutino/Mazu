@@ -1,7 +1,10 @@
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import ClassVar
+from weakref import WeakSet
 
 from mazu.memory.embeddings import serialize_embedding
 
@@ -40,10 +43,35 @@ def _memory_similarity(title_a: str, body_a: str, title_b: str, body_b: str) -> 
 
 
 class MemoryStore:
+    _open_stores: ClassVar[WeakSet] = WeakSet()
+
+    @classmethod
+    @contextmanager
+    def pause_for_restore(cls, db_path: Path):
+        """Release idle handles for Windows and avoid stale inodes on POSIX."""
+        target = db_path.resolve()
+        paused = []
+        try:
+            for store in list(cls._open_stores):
+                if store.db_path.resolve() != target:
+                    continue
+                if store.conn.in_transaction:
+                    raise RuntimeError("Cannot restore memory during an active transaction")
+                store.conn.close()
+                paused.append(store)
+            yield
+        finally:
+            for store in paused:
+                store._connect()
+
     def __init__(self, db_path: Path):
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(db_path)
+        self._connect()
+        self._open_stores.add(self)
+
+    def _connect(self):
+        self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA_PATH.read_text())
         self.conn.commit()
@@ -448,3 +476,4 @@ class MemoryStore:
 
     def close(self) -> None:
         self.conn.close()
+        self._open_stores.discard(self)
