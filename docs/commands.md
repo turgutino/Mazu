@@ -10,7 +10,7 @@ Use `mazu --help` and `mazu COMMAND --help` with your installed version. Example
 | Goal | Command | What to expect |
 | --- | --- | --- |
 | Check installation | `mazu --version` | Installed version |
-| Diagnose configuration | `mazu doctor` | Local checks, with optional live checks via `--live` |
+| Diagnose configuration | `mazu doctor [--json]` | Local checks, optional `--live` and `--fix`; JSON callers use `data.ok` since diagnostic failures still exit 0 |
 | Start a session | `mazu chat` | Interactive prompt using the configured model |
 | Inspect a planned change | `mazu run "Explain hello.py" --dry-run` | Model calls still happen and may cost money |
 | Inspect project memory | `mazu memory list` | Active project records |

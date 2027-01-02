@@ -3,6 +3,7 @@
 these exercise the real command wiring, not just the underlying functions.
 """
 
+import json
 import subprocess
 from importlib.metadata import version as installed_version
 
@@ -21,6 +22,7 @@ from mazu.cli import (
     _usage_db_path,
     main,
 )
+from mazu.diagnostics import CheckResult
 from mazu.memory.store import MemoryStore
 from mazu.runs.store import RunStore
 from mazu.usage.store import UsageStore
@@ -253,6 +255,87 @@ def test_doctor_fix_reports_nothing_to_fix_when_already_correct(tmp_path, monkey
 
     assert result.exit_code == 0, result.output
     assert "Nothing to fix." in result.output
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_ok"), [("ok", True), ("warn", True), ("fail", False)]
+)
+def test_doctor_json_checks_and_compatible_exit_code(tmp_path, monkeypatch, status, expected_ok):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+    checks = [
+        CheckResult("First check", "ok", "ready"),
+        CheckResult("Test check", status, 'Synthetic "quoted" detail — café'),
+    ]
+
+    def diagnostics(root, live=False):
+        calls.append((root, live))
+        return checks
+
+    monkeypatch.setattr(cli_module, "run_diagnostics", diagnostics)
+    result = CliRunner().invoke(main, ["doctor", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload == {
+        "schema_version": 1,
+        "mazu_version": mazu.__version__,
+        "data": {
+            "ok": expected_ok,
+            "checks": [{"name": check.name, "status": check.status, "message": check.message} for check in checks],
+        },
+    }
+    assert [(root.resolve(), live) for root, live in calls] == [(tmp_path.resolve(), False)]
+
+
+def test_doctor_json_fix_reports_applied_and_empty_fixes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-test-key")
+    runner = CliRunner()
+    result = runner.invoke(main, ["doctor", "--json", "--fix"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)["data"]
+    assert report["ok"] is True
+    assert report["fixes"] == [
+        "Added '.mazu/' to .gitignore", "Initialized a git repository (needed for checkpoints)"
+    ]
+    checks = {row["name"]: row["status"] for row in report["checks"]}
+    assert checks["Project git repo"] == "ok"
+    assert checks[".gitignore"] == "ok"
+    assert (tmp_path / ".git").exists()
+    assert ".mazu/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert "synthetic-test-key" not in result.output
+
+    result = runner.invoke(main, ["doctor", "--fix", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["fixes"] == []
+
+
+def test_doctor_json_live_fix_reports_mocked_failure_after_fixing(tmp_path, monkeypatch):
+    from mazu.llm.errors import MazuAuthError
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-test-key")
+    calls = []
+
+    def fake_run_turn(**kwargs):
+        calls.append(kwargs["model"])
+        assert (tmp_path / ".git").exists()
+        assert ".mazu/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+        raise MazuAuthError('synthetic "rejected" detail')
+
+    monkeypatch.setattr("mazu.llm.client.run_turn", fake_run_turn)
+    result = CliRunner().invoke(main, ["doctor", "--live", "--fix", "--json"])
+
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)["data"]
+    assert report["ok"] is False
+    assert len(report["fixes"]) == 2
+    assert calls == ["deepseek:deepseek-chat"]
+    assert {
+        "name": "deepseek (live)", "status": "fail", "message": 'key rejected: synthetic "rejected" detail'
+    } in report["checks"]
+    assert "synthetic-test-key" not in result.output
 
 
 def test_usage_since_days_filters(tmp_path, monkeypatch):

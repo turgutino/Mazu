@@ -184,21 +184,37 @@ _STATUS_MARK = {"ok": "[OK]  ", "warn": "[WARN]", "fail": "[FAIL]"}
     "isn't one yet. Doesn't touch API keys, Python version, or package installs -- "
     "use `mazu setup` for API keys.",
 )
-def doctor(live: bool, fix: bool) -> None:
+@click.option(
+    "--json", "as_json", is_flag=True, default=False,
+    help="Emit machine-readable JSON; inspect data.ok for diagnostic failures.",
+)
+def doctor(live: bool, fix: bool, as_json: bool) -> None:
     """Diagnose common setup problems: Python/git availability, which provider keys
     are configured, and whether the current directory is ready for `mazu run`."""
     root = Path.cwd()
 
+    fixed = []
     if fix:
         fixed = apply_fixes(root)
-        if fixed:
-            for description in fixed:
-                click.echo(f"[fix] {description}")
-            click.echo()
-        else:
-            click.echo("[fix] Nothing to fix.\n")
+        if not as_json:
+            if fixed:
+                for description in fixed:
+                    click.echo(f"[fix] {description}")
+                click.echo()
+            else:
+                click.echo("[fix] Nothing to fix.\n")
 
     results = run_diagnostics(root, live=live)
+
+    if as_json:
+        data = {
+            "ok": not any(r.status == "fail" for r in results),
+            "checks": [{"name": r.name, "status": r.status, "message": r.message} for r in results],
+        }
+        if fix:
+            data["fixes"] = fixed
+        emit_json(data)
+        return
 
     for r in results:
         click.echo(f"{_STATUS_MARK[r.status]} {r.name}: {r.message}")
