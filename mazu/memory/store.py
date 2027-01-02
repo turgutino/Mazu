@@ -309,10 +309,7 @@ class MemoryStore:
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(memories)")}
-            fields = "*" if "archived" in columns else "*, 0 AS archived"
-            if "file_paths" not in columns:
-                fields += ", NULL AS file_paths"
-            sql = f"SELECT {fields} FROM memories WHERE superseded_by IS NULL"
+            sql = "SELECT * FROM memories WHERE superseded_by IS NULL"
             if not include_archived and "archived" in columns:
                 sql += " AND archived = 0"
             sql += " ORDER BY pinned DESC, created_at ASC, id ASC"

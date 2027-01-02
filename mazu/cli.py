@@ -1770,6 +1770,9 @@ def memory_export(
         rows = MemoryStore.list_for_export(db_path, include_archived=include_archived)
         for r in rows:
             d = row_to_dict(r, bool_fields=("pinned", "archived", "needs_review"))
+            # Older stores can be exported without persisting schema migrations.
+            d.setdefault("archived", False)
+            d.setdefault("file_paths", None)
             d.pop("embedding", None)
             items.append(d)
 
