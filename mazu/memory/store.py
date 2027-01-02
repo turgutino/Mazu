@@ -327,6 +327,20 @@ class MemoryStore:
             (limit,),
         ).fetchall()
 
+    @staticmethod
+    def list_for_export(db_path: Path, include_archived: bool = False) -> list[sqlite3.Row]:
+        """Read an existing store without running migrations on the backup source."""
+        from contextlib import closing
+
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(memories)")}
+            sql = "SELECT * FROM memories WHERE superseded_by IS NULL"
+            if not include_archived and "archived" in columns:
+                sql += " AND archived = 0"
+            sql += " ORDER BY pinned DESC, created_at ASC, id ASC"
+            return conn.execute(sql).fetchall()
+
     def get(self, memory_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
 

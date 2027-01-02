@@ -8,6 +8,8 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 - Stage memory and skills during checkpoint rollback and recover interrupted swaps on startup (#43).
 
+- Add `mazu memory export` command (Markdown and JSON, `--output`, `--global`, `--include-archived`) for portable memory backups (#50).
+
 - Stream Gemini replies in chat and on the web while keeping thought summaries separate from visible text (#45).
 
 - Keep Word tables under their original headings when extracting DOCX text (#12).
