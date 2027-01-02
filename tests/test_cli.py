@@ -1812,3 +1812,46 @@ def test_memory_import_rejects_malformed_json_and_invalid_schema(
     assert expected_msg in result.output
     assert not _memory_db_path(tmp_path).exists()
 
+
+def test_memory_import_preview_leaves_old_schema_untouched(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    monkeypatch.chdir(tmp_path)
+    db = _memory_db_path(tmp_path)
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE memories (id INTEGER, category TEXT, title TEXT, body TEXT, "
+                     "superseded_by INTEGER, pinned INTEGER, created_at TEXT)")
+        conn.execute("INSERT INTO memories VALUES (1, 'fact', 'A', 'B', NULL, 0, 'today')")
+        conn.commit()
+    before = db.read_bytes()
+    src = tmp_path / "in.json"
+    src.write_text('[{"category":"fact","title":"A","body":"B"}]', encoding="utf-8")
+    result = CliRunner().invoke(main, ["memory", "import", str(src), "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "0 would be added, 1 skipped" in result.output
+    assert db.read_bytes() == before
+
+
+def test_memory_import_keeps_archived_memories_inactive(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "in.json"
+    src.write_text('[{"category":"fact","title":"A","body":"B","archived":true}]', encoding="utf-8")
+    result = CliRunner().invoke(main, ["memory", "import", str(src)])
+    assert result.exit_code == 0, result.output
+    with closing(MemoryStore(_memory_db_path(tmp_path))) as store:
+        assert not store.all_active()
+        assert [row["title"] for row in store.list_archived()] == ["A"]
+
+
+def test_memory_import_rejects_unknown_envelope_version(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "in.json"
+    src.write_text('{"schema_version":999,"data":[]}', encoding="utf-8")
+    result = CliRunner().invoke(main, ["memory", "import", str(src)])
+    assert result.exit_code == 1
+    assert "Unsupported" in result.output
+    assert not _memory_db_path(tmp_path).exists()

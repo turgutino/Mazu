@@ -40,7 +40,7 @@ from mazu.memory.store import (
     VALID_SOURCES,
     MemoryStore,
 )
-from mazu.output import emit_json, row_to_dict
+from mazu.output import emit_json, row_to_dict, unwrap_json
 from mazu.runs.router import TASK_TYPES, model_stats_by_task_type, suggest_model
 from mazu.runs.store import RunStore
 from mazu.skills.manager import SkillManager
@@ -1953,11 +1953,8 @@ def _parse_memory_import_entries(file_path: Path) -> list[dict]:
             f"Invalid JSON in {file_path}: {exc.msg} (line {exc.lineno}, column {exc.colno})."
         ) from exc
 
-    if isinstance(payload, dict) and isinstance(payload.get("data"), list) and "schema_version" in payload:
-        entries = payload["data"]
-    elif isinstance(payload, list):
-        entries = payload
-    else:
+    entries = unwrap_json(payload)
+    if not isinstance(entries, list):
         raise click.ClickException(
             "Invalid memory JSON schema: expected a JSON array of memory objects."
         )
@@ -1981,13 +1978,12 @@ def _parse_memory_import_entries(file_path: Path) -> list[dict]:
                 f"expected one of: {', '.join(VALID_CATEGORIES)}."
             )
 
-        raw_pinned = item.get("pinned", False)
-        if raw_pinned is None:
-            pinned = False
-        elif isinstance(raw_pinned, bool) or (isinstance(raw_pinned, int) and raw_pinned in (0, 1)):
-            pinned = bool(raw_pinned)
-        else:
-            raise click.ClickException(f"Entry #{idx} field 'pinned' must be a boolean.")
+        flags = {}
+        for flag in ("pinned", "archived"):
+            value = item.get(flag)
+            if value is not None and not (isinstance(value, int) and value in (0, 1)):
+                raise click.ClickException(f"Entry #{idx} field '{flag}' must be a boolean.")
+            flags[flag] = bool(value)
 
         raw_paths = item.get("file_paths")
         if raw_paths is None:
@@ -2028,7 +2024,7 @@ def _parse_memory_import_entries(file_path: Path) -> list[dict]:
                 "body": item["body"],
                 "tags": tags,
                 "source": source,
-                "pinned": pinned,
+                **flags,
                 "file_paths": file_paths,
             }
         )
@@ -2055,42 +2051,22 @@ def memory_import(file_path: Path, use_global: bool, dry_run: bool) -> None:
     entries = _parse_memory_import_entries(file_path)
     db_path = _global_memory_db_path() if use_global else _memory_db_path(Path.cwd())
 
-    added = 0
-    skipped = 0
-    seen_in_batch: set[tuple[str, str, str]] = set()
+    unique = {}
+    for entry in entries:
+        key = (entry["category"], entry["title"], entry["body"])
+        unique.setdefault(key, entry)
 
-    if dry_run and not db_path.exists():
-        for entry in entries:
-            key = (entry["category"], entry["title"], entry["body"])
-            if key in seen_in_batch:
-                skipped += 1
-            else:
-                seen_in_batch.add(key)
-                added += 1
-        click.echo(f"Dry run: {added} would be added, {skipped} skipped (nothing written).")
-        return
-
-    store = MemoryStore(db_path)
-    try:
-        for entry in entries:
-            key = (entry["category"], entry["title"], entry["body"])
-            if key in seen_in_batch or store.has_exact_duplicate(*key):
-                skipped += 1
-                continue
-            seen_in_batch.add(key)
-            if not dry_run:
-                store.add(
-                    category=entry["category"],
-                    title=entry["title"],
-                    body=entry["body"],
-                    tags=entry["tags"],
-                    source=entry["source"],
-                    pinned=entry["pinned"],
-                    file_paths=entry["file_paths"],
-                )
-            added += 1
-    finally:
-        store.close()
+    existing = MemoryStore.matching_keys(db_path, unique)
+    added = len(unique) - len(existing)
+    skipped = len(entries) - added
+    if not dry_run and added:
+        store = MemoryStore(db_path)
+        try:
+            for key, entry in unique.items():
+                if key not in existing:
+                    store.add(**entry)
+        finally:
+            store.close()
 
     if dry_run:
         click.echo(f"Dry run: {added} would be added, {skipped} skipped (nothing written).")
