@@ -885,6 +885,171 @@ def test_memory_unarchive_unknown_id_reports_cleanly(tmp_path, monkeypatch):
     assert "No memory with id 9999" in result.output
 
 
+# ---------------------------------------------------------------------------
+# Memory export: mazu memory export (#50)
+# ---------------------------------------------------------------------------
+
+
+def test_memory_export_empty_db_markdown_and_json_without_creating_db(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    md_res = runner.invoke(main, ["memory", "export"])
+    assert md_res.exit_code == 0, md_res.output
+    assert "# Memories" in md_res.output
+    assert "No memories stored yet" in md_res.output
+    assert not _memory_db_path(tmp_path).exists()
+
+    json_res = runner.invoke(main, ["memory", "export", "--format", "json"])
+    assert json_res.exit_code == 0, json_res.output
+    assert json.loads(json_res.output) == []
+    assert not _memory_db_path(tmp_path).exists()
+
+
+def test_memory_export_markdown_groups_by_category_with_pinned_and_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    store = MemoryStore(_memory_db_path(tmp_path))
+    store.add(
+        category="convention",
+        title="Redirect HOME in CLI tests",
+        body="Use tmp_path for HOME and USERPROFILE.",
+        pinned=True,
+        file_paths=["tests/test_cli.py", "mazu/cli.py"],
+    )
+    store.add(
+        category="decision",
+        title="Keep memory local",
+        body="Store project facts in .mazu/memory.db.",
+    )
+    archived_id = store.add(
+        category="fact",
+        title="Retired note",
+        body="Old note retired from active retrieval.",
+    )
+    store.archive(archived_id)
+    store.close()
+
+    runner = CliRunner()
+    active_md = runner.invoke(main, ["memory", "export"])
+    assert active_md.exit_code == 0, active_md.output
+    assert "## decision" in active_md.output
+    assert "## convention" in active_md.output
+    assert "### Redirect HOME in CLI tests [pinned]" in active_md.output
+    assert "- Files: [`tests/test_cli.py`](tests/test_cli.py), [`mazu/cli.py`](mazu/cli.py)" in active_md.output
+    assert "Retired note" not in active_md.output
+
+    with_archived = runner.invoke(main, ["memory", "export", "--include-archived"])
+    assert with_archived.exit_code == 0, with_archived.output
+    assert "### Retired note [archived]" in with_archived.output
+
+
+def test_memory_export_json_output_file_and_global_store(tmp_path, monkeypatch):
+    import json
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+
+    store = MemoryStore(_memory_db_path(proj))
+    mid = store.add(
+        category="mistake",
+        title="UTF-8 file encoding",
+        body="Always pass encoding='utf-8' on Windows — héllo.",
+        pinned=True,
+        file_paths="mazu/cli.py",
+    )
+    arch_id = store.add(category="fact", title="Archived fact", body="Old")
+    store.archive(arch_id)
+    store.close()
+
+    runner = CliRunner()
+    stdout_json = runner.invoke(main, ["memory", "export", "--format", "json"])
+    assert stdout_json.exit_code == 0, stdout_json.output
+    parsed = json.loads(stdout_json.output)
+    assert len(parsed) == 1
+    row = parsed[0]
+    for required_key in (
+        "id",
+        "category",
+        "title",
+        "body",
+        "pinned",
+        "archived",
+        "file_paths",
+        "created_at",
+    ):
+        assert required_key in row
+    assert row["id"] == mid
+    assert row["pinned"] is True
+    assert row["archived"] is False
+    assert row["file_paths"] == "mazu/cli.py"
+    assert "embedding" not in row
+
+    all_json = runner.invoke(
+        main, ["memory", "export", "--format", "json", "--include-archived"]
+    )
+    assert all_json.exit_code == 0, all_json.output
+    assert len(json.loads(all_json.output)) == 2
+
+    out_file = proj / "backups" / "memories.md"
+    file_res = runner.invoke(main, ["memory", "export", "--output", str(out_file)])
+    assert file_res.exit_code == 0, file_res.output
+    assert "Exported 1 memory" in file_res.output
+    written = out_file.read_text(encoding="utf-8")
+    assert "héllo" in written
+    assert "### UTF-8 file encoding [pinned]" in written
+
+    gstore = MemoryStore(tmp_path / ".mazu" / "global_memory.db")
+    gstore.add(category="user_preference", title="Short replies", body="Be concise.")
+    gstore.close()
+    global_res = runner.invoke(main, ["memory", "export", "--global", "--format", "json"])
+    assert global_res.exit_code == 0, global_res.output
+    gdata = json.loads(global_res.output)
+    assert len(gdata) == 1 and gdata[0]["title"] == "Short replies"
+
+
+@pytest.mark.parametrize("global_store", [False, True])
+def test_memory_export_refuses_to_overwrite_database(tmp_path, monkeypatch, global_store):
+    from contextlib import closing
+
+    monkeypatch.chdir(tmp_path)
+    db = tmp_path / ".mazu" / ("global_memory.db" if global_store else "memory.db")
+    with closing(MemoryStore(db)) as store:
+        store.add(category="fact", title="A", body="B")
+    before = db.read_bytes()
+    args = ["memory", "export", "--output", str(db)]
+    if global_store:
+        args.append("--global")
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1
+    assert "database" in result.output
+    assert db.read_bytes() == before
+
+
+def test_memory_export_does_not_migrate_legacy_store(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    monkeypatch.chdir(tmp_path)
+    db = _memory_db_path(tmp_path)
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE memories (id INTEGER, category TEXT, title TEXT, body TEXT, "
+                     "superseded_by INTEGER, pinned INTEGER, created_at TEXT)")
+        conn.execute("INSERT INTO memories VALUES (1, 'fact', 'A', 'B', NULL, 0, 'today')")
+        conn.commit()
+    before = db.read_bytes()
+    result = CliRunner().invoke(main, ["memory", "export", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    row = json.loads(result.output)[0]
+    assert row["archived"] is False
+    assert row["file_paths"] is None
+    assert db.read_bytes() == before
+
+
 def test_memory_stats_empty_project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
@@ -1621,129 +1786,3 @@ def test_ui_reports_missing_extra_cleanly(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert 'pip install "mazu[ui]"' in result.output
-
-
-# ---------------------------------------------------------------------------
-# Memory export: mazu memory export (#50)
-# ---------------------------------------------------------------------------
-
-
-def test_memory_export_empty_db_markdown_and_json_without_creating_db(tmp_path, monkeypatch):
-    import json
-
-    monkeypatch.chdir(tmp_path)
-    runner = CliRunner()
-
-    md_res = runner.invoke(main, ["memory", "export"])
-    assert md_res.exit_code == 0, md_res.output
-    assert "# Memories" in md_res.output
-    assert "No memories stored yet" in md_res.output
-    assert not _memory_db_path(tmp_path).exists()
-
-    json_res = runner.invoke(main, ["memory", "export", "--format", "json"])
-    assert json_res.exit_code == 0, json_res.output
-    assert json.loads(json_res.output) == []
-    assert not _memory_db_path(tmp_path).exists()
-
-
-def test_memory_export_markdown_groups_by_category_with_pinned_and_files(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    store = MemoryStore(_memory_db_path(tmp_path))
-    store.add(
-        category="convention",
-        title="Redirect HOME in CLI tests",
-        body="Use tmp_path for HOME and USERPROFILE.",
-        pinned=True,
-        file_paths=["tests/test_cli.py", "mazu/cli.py"],
-    )
-    store.add(
-        category="decision",
-        title="Keep memory local",
-        body="Store project facts in .mazu/memory.db.",
-    )
-    archived_id = store.add(
-        category="fact",
-        title="Retired note",
-        body="Old note retired from active retrieval.",
-    )
-    store.archive(archived_id)
-    store.close()
-
-    runner = CliRunner()
-    active_md = runner.invoke(main, ["memory", "export"])
-    assert active_md.exit_code == 0, active_md.output
-    assert "## decision" in active_md.output
-    assert "## convention" in active_md.output
-    assert "### Redirect HOME in CLI tests [pinned]" in active_md.output
-    assert "- Files: `tests/test_cli.py`, `mazu/cli.py`" in active_md.output
-    assert "Retired note" not in active_md.output
-
-    with_archived = runner.invoke(main, ["memory", "export", "--include-archived"])
-    assert with_archived.exit_code == 0, with_archived.output
-    assert "### Retired note [archived]" in with_archived.output
-
-
-def test_memory_export_json_output_file_and_global_store(tmp_path, monkeypatch):
-    import json
-
-    proj = tmp_path / "proj"
-    proj.mkdir()
-    monkeypatch.chdir(proj)
-
-    store = MemoryStore(_memory_db_path(proj))
-    mid = store.add(
-        category="mistake",
-        title="UTF-8 file encoding",
-        body="Always pass encoding='utf-8' on Windows — héllo.",
-        pinned=True,
-        file_paths="mazu/cli.py",
-    )
-    arch_id = store.add(category="fact", title="Archived fact", body="Old")
-    store.archive(arch_id)
-    store.close()
-
-    runner = CliRunner()
-    stdout_json = runner.invoke(main, ["memory", "export", "--format", "json"])
-    assert stdout_json.exit_code == 0, stdout_json.output
-    parsed = json.loads(stdout_json.output)
-    assert len(parsed) == 1
-    row = parsed[0]
-    for required_key in (
-        "id",
-        "category",
-        "title",
-        "body",
-        "pinned",
-        "archived",
-        "file_paths",
-        "created_at",
-    ):
-        assert required_key in row
-    assert row["id"] == mid
-    assert row["pinned"] is True
-    assert row["archived"] is False
-    assert row["file_paths"] == "mazu/cli.py"
-    assert "embedding" not in row
-
-    all_json = runner.invoke(
-        main, ["memory", "export", "--format", "json", "--include-archived"]
-    )
-    assert all_json.exit_code == 0, all_json.output
-    assert len(json.loads(all_json.output)) == 2
-
-    out_file = proj / "backups" / "memories.md"
-    file_res = runner.invoke(main, ["memory", "export", "--output", str(out_file)])
-    assert file_res.exit_code == 0, file_res.output
-    assert "Exported 1 memory" in file_res.output
-    written = out_file.read_text(encoding="utf-8")
-    assert "héllo" in written
-    assert "### UTF-8 file encoding [pinned]" in written
-
-    gstore = MemoryStore(tmp_path / ".mazu" / "global_memory.db")
-    gstore.add(category="user_preference", title="Short replies", body="Be concise.")
-    gstore.close()
-    global_res = runner.invoke(main, ["memory", "export", "--global", "--format", "json"])
-    assert global_res.exit_code == 0, global_res.output
-    gdata = json.loads(global_res.output)
-    assert len(gdata) == 1 and gdata[0]["title"] == "Short replies"
-

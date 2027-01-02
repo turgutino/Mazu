@@ -301,13 +301,22 @@ class MemoryStore:
             (limit,),
         ).fetchall()
 
-    def list_for_export(self, include_archived: bool = False) -> list[sqlite3.Row]:
-        """Non-superseded memories ordered for portable backup/export."""
-        sql = "SELECT * FROM memories WHERE superseded_by IS NULL"
-        if not include_archived:
-            sql += " AND archived = 0"
-        sql += " ORDER BY pinned DESC, created_at ASC, id ASC"
-        return self.conn.execute(sql).fetchall()
+    @staticmethod
+    def list_for_export(db_path: Path, include_archived: bool = False) -> list[sqlite3.Row]:
+        """Read an existing store without running migrations on the backup source."""
+        from contextlib import closing
+
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(memories)")}
+            fields = "*" if "archived" in columns else "*, 0 AS archived"
+            if "file_paths" not in columns:
+                fields += ", NULL AS file_paths"
+            sql = f"SELECT {fields} FROM memories WHERE superseded_by IS NULL"
+            if not include_archived and "archived" in columns:
+                sql += " AND archived = 0"
+            sql += " ORDER BY pinned DESC, created_at ASC, id ASC"
+            return conn.execute(sql).fetchall()
 
     def get(self, memory_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()

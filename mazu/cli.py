@@ -3,6 +3,7 @@ import json
 import sys
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import click
 
@@ -1705,7 +1706,7 @@ def _render_memories_markdown(items: list[dict]) -> str:
                 )
                 if active
             ]
-            suffix = f" [{' , '.join(badges).replace(' , ', ', ')}]" if badges else ""
+            suffix = f" [{', '.join(badges)}]" if badges else ""
             lines.append("")
             lines.append(f"### {item['title']}{suffix}")
             lines.append(item["body"])
@@ -1713,7 +1714,9 @@ def _render_memories_markdown(items: list[dict]) -> str:
             if raw_paths:
                 paths = [p.strip() for p in str(raw_paths).split(",") if p.strip()]
                 if paths:
-                    formatted_paths = ", ".join(f"`{p}`" for p in paths)
+                    formatted_paths = ", ".join(
+                        f"[`{path}`]({quote(path)})" for path in paths
+                    )
                     lines.append(f"- Files: {formatted_paths}")
     return "\n".join(lines) + "\n"
 
@@ -1756,12 +1759,15 @@ def memory_export(
     """Export stored memories as Markdown or JSON for backup or sharing."""
     db_path = _global_memory_db_path() if use_global else _memory_db_path(Path.cwd())
     items: list[dict] = []
+    if output_path is not None:
+        destination = output_path.resolve()
+        for db in (_memory_db_path(Path.cwd()), _global_memory_db_path()):
+            if destination == db.resolve() or (
+                destination.exists() and db.exists() and destination.samefile(db)
+            ):
+                raise click.ClickException("Cannot export over a memory database.")
     if db_path.exists():
-        store = MemoryStore(db_path)
-        try:
-            rows = store.list_for_export(include_archived=include_archived)
-        finally:
-            store.close()
+        rows = MemoryStore.list_for_export(db_path, include_archived=include_archived)
         for r in rows:
             d = row_to_dict(r, bool_fields=("pinned", "archived", "needs_review"))
             d.pop("embedding", None)
@@ -1775,7 +1781,8 @@ def memory_export(
     if output_path is not None:
         try:
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(rendered, encoding="utf-8")
+            with click.open_file(output_path.absolute(), "w", encoding="utf-8", atomic=True) as out:
+                out.write(rendered)
         except OSError as exc:
             raise click.ClickException(f"Cannot write {output_path}: {exc}") from exc
         click.echo(
