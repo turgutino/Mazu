@@ -1621,3 +1621,194 @@ def test_ui_reports_missing_extra_cleanly(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert 'pip install "mazu[ui]"' in result.output
+
+
+# ---------------------------------------------------------------------------
+# Memory import: mazu memory import (#55)
+# ---------------------------------------------------------------------------
+
+
+def test_memory_import_normal_and_preserves_optional_fields(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "memories.json"
+    src.write_text(
+        json.dumps(
+            [
+                {
+                    "category": "convention",
+                    "title": "Use pytest fixtures",
+                    "body": "Redirect HOME and USERPROFILE in CLI tests.",
+                    "pinned": True,
+                    "file_paths": ["tests/test_cli.py", "mazu/cli.py"],
+                    "tags": "testing,cli",
+                },
+                {
+                    "category": "decision",
+                    "title": "SQLite WAL storage",
+                    "body": "Keep local project memory in .mazu/memory.db.",
+                    "file_paths": "mazu/memory/store.py",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(main, ["memory", "import", str(src)])
+    assert result.exit_code == 0, result.output
+    assert "Imported 2 memories, skipped 0 duplicates." in result.output
+
+    store = MemoryStore(_memory_db_path(tmp_path))
+    rows = store.all_active()
+    store.close()
+    by_title = {r["title"]: r for r in rows}
+    assert set(by_title) == {"Use pytest fixtures", "SQLite WAL storage"}
+    assert bool(by_title["Use pytest fixtures"]["pinned"]) is True
+    assert by_title["Use pytest fixtures"]["file_paths"] == "tests/test_cli.py,mazu/cli.py"
+    assert by_title["Use pytest fixtures"]["tags"] == "testing,cli"
+    assert bool(by_title["SQLite WAL storage"]["pinned"]) is False
+    assert by_title["SQLite WAL storage"]["file_paths"] == "mazu/memory/store.py"
+
+
+def test_memory_import_skips_exact_duplicates_and_round_trips_list_json(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    payload = [
+        {
+            "category": "fact",
+            "title": "Entry point",
+            "body": "CLI lives in mazu/cli.py.",
+        },
+        {
+            "category": "fact",
+            "title": "Entry point",
+            "body": "CLI lives in mazu/cli.py.",
+        },
+    ]
+    src = tmp_path / "dups.json"
+    src.write_text(json.dumps(payload), encoding="utf-8")
+
+    runner = CliRunner()
+    first = runner.invoke(main, ["memory", "import", str(src)])
+    assert first.exit_code == 0, first.output
+    assert "Imported 1 memory, skipped 1 duplicate." in first.output
+
+    second = runner.invoke(main, ["memory", "import", str(src)])
+    assert second.exit_code == 0, second.output
+    assert "Imported 0 memories, skipped 2 duplicates." in second.output
+
+    # Round-trip from `mazu memory list --json` envelope
+    listed = runner.invoke(main, ["memory", "list", "--json"])
+    assert listed.exit_code == 0, listed.output
+    exported = tmp_path / "listed.json"
+    exported.write_text(listed.output, encoding="utf-8")
+
+    third = runner.invoke(main, ["memory", "import", str(exported)])
+    assert third.exit_code == 0, third.output
+    assert "Imported 0 memories, skipped 1 duplicate." in third.output
+
+    store = MemoryStore(_memory_db_path(tmp_path))
+    assert len(store.all_active()) == 1
+    store.close()
+
+
+def test_memory_import_dry_run_does_not_write_or_create_db(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "memories.json"
+    src.write_text(
+        json.dumps(
+            [
+                {"category": "decision", "title": "A", "body": "Body A"},
+                {"category": "decision", "title": "B", "body": "Body B"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    dry = runner.invoke(main, ["memory", "import", str(src), "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    assert "2 would be added" in dry.output
+    assert "0 skipped" in dry.output
+    assert not _memory_db_path(tmp_path).exists()
+
+    # Seed one existing row and verify --dry-run counts 1 added / 1 skipped without inserting
+    store = MemoryStore(_memory_db_path(tmp_path))
+    store.add(category="decision", title="A", body="Body A")
+    store.close()
+
+    dry_existing = runner.invoke(main, ["memory", "import", str(src), "--dry-run"])
+    assert dry_existing.exit_code == 0, dry_existing.output
+    assert "1 would be added" in dry_existing.output
+    assert "1 skipped" in dry_existing.output
+
+    store = MemoryStore(_memory_db_path(tmp_path))
+    assert len(store.all_active()) == 1
+    store.close()
+
+
+def test_memory_import_global_store(tmp_path, monkeypatch):
+    import json
+
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    src = project_dir / "prefs.json"
+    src.write_text(
+        json.dumps(
+            [
+                {
+                    "category": "user_preference",
+                    "title": "Concise diffs",
+                    "body": "Prefer minimal diffs without unrelated formatting.",
+                    "pinned": True,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(main, ["memory", "import", str(src), "--global"])
+    assert result.exit_code == 0, result.output
+    assert "Imported 1 memory" in result.output
+    assert not _memory_db_path(project_dir).exists()
+
+    global_store = MemoryStore(tmp_path / ".mazu" / "global_memory.db")
+    rows = global_store.all_active()
+    global_store.close()
+    assert len(rows) == 1
+    assert rows[0]["title"] == "Concise diffs"
+    assert bool(rows[0]["pinned"]) is True
+
+
+@pytest.mark.parametrize(
+    ("raw_content", "expected_msg"),
+    [
+        ("{not valid json", "Invalid JSON"),
+        ('{"not": "an array"}', "expected a JSON array"),
+        ("[123]", "Entry #1 must be a JSON object"),
+        ('[{"category": "fact", "title": "Only title"}]', "missing required non-empty string field 'body'"),
+        ('[{"category": "unknown_cat", "title": "T", "body": "B"}]', "invalid category"),
+        ('[{"category": "fact", "title": "T", "body": "B", "pinned": "yes"}]', "'pinned' must be a boolean"),
+    ],
+)
+def test_memory_import_rejects_malformed_json_and_invalid_schema(
+    tmp_path, monkeypatch, raw_content, expected_msg
+):
+    monkeypatch.chdir(tmp_path)
+    bad = tmp_path / "bad.json"
+    bad.write_text(raw_content, encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(main, ["memory", "import", str(bad)])
+    assert result.exit_code != 0
+    assert expected_msg in result.output
+    assert not _memory_db_path(tmp_path).exists()
+

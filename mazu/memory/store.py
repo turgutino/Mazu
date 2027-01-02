@@ -10,6 +10,16 @@ from mazu.memory.embeddings import serialize_embedding
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
+VALID_CATEGORIES: tuple[str, ...] = (
+    "decision",
+    "convention",
+    "mistake",
+    "task_outcome",
+    "fact",
+    "user_preference",
+)
+VALID_SOURCES: tuple[str, ...] = ("explicit", "auto_extracted")
+
 _WORD_RE = re.compile(r"[a-zA-Z0-9]+")
 
 # Below this, two memories are treated as unrelated rather than near-duplicates —
@@ -256,6 +266,17 @@ class MemoryStore:
             if score > best_score:
                 best_row, best_score = candidate, score
         return best_row if best_score >= fuzzy_threshold else None
+
+    def has_exact_duplicate(self, category: str, title: str, body: str) -> bool:
+        """True if a non-superseded memory already matches (category, title, body)
+        verbatim -- used by `mazu memory import` so repeated imports are idempotent.
+        """
+        row = self.conn.execute(
+            "SELECT 1 FROM memories WHERE superseded_by IS NULL "
+            "AND category = ? AND title = ? AND body = ? LIMIT 1",
+            (category, title, body),
+        ).fetchone()
+        return row is not None
 
     def search(
         self, query: str = "", category: str | None = None, limit: int = 20
