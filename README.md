@@ -181,12 +181,14 @@ Optional semantic search (`MAZU_SEMANTIC_MEMORY=1`, needs an OpenAI key for embe
 mazu usage [--since-days 7]       # estimated spend by model, all projects (~/.mazu/usage.db)
 mazu models                       # known models: streaming, tools, context window, approximate price
 mazu log | log show SESSION       # every tool call the agent made, including blocked and declined ones
-mazu doctor [--live] [--fix]
+mazu doctor [--live] [--fix] [--json]
 mazu config set|unset|list       # ~/.mazu/config.toml; environment variables always win
 mazu ui                           # terminal UI over checkpoints, memory, and the action log
 ```
 
-`mazu timeline`, `memory list`, `log`, `runs`, and `models` accept `--json`. Costs are estimates from a built-in price table ([`mazu/llm/pricing.py`](https://github.com/turgutino/Mazu/blob/main/mazu/llm/pricing.py)) that can lag behind provider pricing; a model without a known price is reported as unpriced rather than counted as free, and `--max-cost` cannot be enforced for it.
+`mazu timeline`, `memory list`, `log`, `runs`, `models`, and `doctor` accept `--json`. Costs are estimates from a built-in price table ([`mazu/llm/pricing.py`](https://github.com/turgutino/Mazu/blob/main/mazu/llm/pricing.py)) that can lag behind provider pricing; a model without a known price is reported as unpriced rather than counted as free, and `--max-cost` cannot be enforced for it.
+
+`mazu doctor --json` uses the standard versioned JSON envelope. `data.checks` contains the check name, status and message, and `data.ok` is false if any check fails (warnings alone do not fail it). For compatibility, diagnostic failures still exit with code 0; CI scripts should inspect `data.ok`. With `--fix`, `data.fixes` lists fixes applied before the checks (an empty array if none). JSON contains the same diagnostic text as human-readable output; inspect and redact private details before sharing it, especially when using `--live`.
 
 ### Benchmarking your own changes
 

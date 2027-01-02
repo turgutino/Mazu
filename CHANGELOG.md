@@ -4,6 +4,8 @@ All notable changes to Mazu are documented here, newest first. Format loosely fo
 
 ## Unreleased
 
+- Add `mazu doctor --json` for machine-readable diagnostics and applied fixes, with `data.ok` reporting failures without changing the existing exit code (#54).
+
 - Add `mazu memory import` to restore or share memories from a JSON file with schema validation, exact duplicate skipping, `--global`, and `--dry-run` (#55).
 
 - Stage memory and skills during checkpoint rollback and recover interrupted swaps on startup (#43).
