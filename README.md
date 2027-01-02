@@ -154,6 +154,7 @@ A checkpoint is a git commit, an online-backup copy of `memory.db`, a copy of th
 
 ```bash
 mazu memory list [--category C] [--global]
+mazu memory export [--format md|json] [--output PATH] [--global] [--include-archived]
 mazu memory why "query"           # what would be retrieved for this query, and why
 mazu memory pin ID | unpin ID | edit ID | forget ID | supersede OLD NEW
 mazu memory consolidate --dry-run # preview near-duplicate merging, then run without --dry-run

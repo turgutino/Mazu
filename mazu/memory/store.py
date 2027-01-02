@@ -301,6 +301,14 @@ class MemoryStore:
             (limit,),
         ).fetchall()
 
+    def list_for_export(self, include_archived: bool = False) -> list[sqlite3.Row]:
+        """Non-superseded memories ordered for portable backup/export."""
+        sql = "SELECT * FROM memories WHERE superseded_by IS NULL"
+        if not include_archived:
+            sql += " AND archived = 0"
+        sql += " ORDER BY pinned DESC, created_at ASC, id ASC"
+        return self.conn.execute(sql).fetchall()
+
     def get(self, memory_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
 

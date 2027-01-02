@@ -1670,6 +1670,122 @@ def memory_list(category: str | None, use_global: bool, as_json: bool) -> None:
             click.echo(f"       used {retrieval_count}x, last: {row['last_used_at']}")
 
 
+_EXPORT_CATEGORY_ORDER = (
+    "decision",
+    "convention",
+    "mistake",
+    "task_outcome",
+    "fact",
+    "user_preference",
+)
+
+
+def _render_memories_markdown(items: list[dict]) -> str:
+    if not items:
+        return "# Memories\n\n_No memories stored yet._\n"
+
+    grouped: dict[str, list[dict]] = {}
+    for item in items:
+        grouped.setdefault(item["category"], []).append(item)
+
+    ordered_cats = [c for c in _EXPORT_CATEGORY_ORDER if c in grouped] + sorted(
+        c for c in grouped if c not in _EXPORT_CATEGORY_ORDER
+    )
+
+    lines = ["# Memories"]
+    for cat in ordered_cats:
+        lines.append("")
+        lines.append(f"## {cat}")
+        for item in grouped[cat]:
+            badges = [
+                label
+                for label, active in (
+                    ("pinned", item.get("pinned")),
+                    ("archived", item.get("archived")),
+                )
+                if active
+            ]
+            suffix = f" [{' , '.join(badges).replace(' , ', ', ')}]" if badges else ""
+            lines.append("")
+            lines.append(f"### {item['title']}{suffix}")
+            lines.append(item["body"])
+            raw_paths = item.get("file_paths")
+            if raw_paths:
+                paths = [p.strip() for p in str(raw_paths).split(",") if p.strip()]
+                if paths:
+                    formatted_paths = ", ".join(f"`{p}`" for p in paths)
+                    lines.append(f"- Files: {formatted_paths}")
+    return "\n".join(lines) + "\n"
+
+
+@memory.command("export")
+@click.option(
+    "--format",
+    "fmt",
+    type=click.Choice(["md", "json"], case_sensitive=False),
+    default="md",
+    show_default=True,
+    help="Export format: human-readable Markdown ('md') or portable JSON ('json').",
+)
+@click.option(
+    "--output",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Write UTF-8 output to this file path instead of stdout.",
+)
+@click.option(
+    "--global",
+    "use_global",
+    is_flag=True,
+    default=False,
+    help="Export from the global store (~/.mazu/global_memory.db) instead of this project's.",
+)
+@click.option(
+    "--include-archived",
+    is_flag=True,
+    default=False,
+    help="Include archived memories in the export.",
+)
+def memory_export(
+    fmt: str,
+    output_path: Path | None,
+    use_global: bool,
+    include_archived: bool,
+) -> None:
+    """Export stored memories as Markdown or JSON for backup or sharing."""
+    db_path = _global_memory_db_path() if use_global else _memory_db_path(Path.cwd())
+    items: list[dict] = []
+    if db_path.exists():
+        store = MemoryStore(db_path)
+        try:
+            rows = store.list_for_export(include_archived=include_archived)
+        finally:
+            store.close()
+        for r in rows:
+            d = row_to_dict(r, bool_fields=("pinned", "archived", "needs_review"))
+            d.pop("embedding", None)
+            items.append(d)
+
+    if fmt.lower() == "json":
+        rendered = json.dumps(items, indent=2, ensure_ascii=False) + "\n"
+    else:
+        rendered = _render_memories_markdown(items)
+
+    if output_path is not None:
+        try:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(rendered, encoding="utf-8")
+        except OSError as exc:
+            raise click.ClickException(f"Cannot write {output_path}: {exc}") from exc
+        click.echo(
+            f"Exported {len(items)} memor{'y' if len(items) == 1 else 'ies'} to {output_path}."
+        )
+        return
+
+    click.echo(rendered, nl=False)
+
+
 @memory.command("forget")
 @click.argument("memory_id", type=int)
 @click.option(
