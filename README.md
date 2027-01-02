@@ -2,7 +2,7 @@
 
 **English** · [简体中文](https://github.com/turgutino/Mazu/blob/main/README.zh-CN.md) · [日本語](https://github.com/turgutino/Mazu/blob/main/README.ja.md)
 
-[![PyPI](https://img.shields.io/pypi/v/mazu)](https://pypi.org/project/mazu/) [![CI](https://github.com/turgutino/Mazu/actions/workflows/ci.yml/badge.svg)](https://github.com/turgutino/Mazu/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/turgutino/Mazu/blob/main/LICENSE) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/turgutino/Mazu/blob/main/pyproject.toml)
+[![PyPI](https://img.shields.io/pypi/v/mazu)](https://pypi.org/project/mazu/) [![CI](https://github.com/turgutino/Mazu/actions/workflows/ci.yml/badge.svg)](https://github.com/turgutino/Mazu/actions/workflows/ci.yml) [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-teal)](https://turgutino.github.io/Mazu/) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/turgutino/Mazu/blob/main/LICENSE) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/turgutino/Mazu/blob/main/pyproject.toml) [![Downloads](https://static.pepy.tech/badge/mazu)](https://pepy.tech/project/mazu) [![GitHub stars](https://img.shields.io/github/stars/turgutino/Mazu?style=social)](https://github.com/turgutino/Mazu/stargazers)
 
 ```
   ███╗   ███╗
@@ -15,7 +15,7 @@
 
 **Keep project decisions across sessions and roll back code and memory together.** Mazu runs in your terminal. It stores project state in `.mazu/`, creates Git checkpoints and tracks estimated model costs.
 
-[Quick start](#quick-start) · [Text walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
+[Docs](https://turgutino.github.io/Mazu/) · [Quick start](#quick-start) · [Text walkthrough](https://github.com/turgutino/Mazu/blob/main/docs/demo.md) · [Commands](#commands) · [Benchmarks](#measured-so-far) · [Limitations](#known-limitations)
 
 **Alpha · Python 3.11+ · Git · MIT.** Choose a local model or use Anthropic, OpenAI, DeepSeek or Gemini. Remote providers receive prompts and any project context included in them. Read the [safety notes](#safety-model) before allowing shell access.
 
