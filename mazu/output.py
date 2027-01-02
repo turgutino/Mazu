@@ -34,3 +34,13 @@ def emit_json(data) -> None:
     """
     payload = {"schema_version": SCHEMA_VERSION, "mazu_version": __version__, "data": data}
     click.echo(json.dumps(payload, indent=2, default=str))
+
+
+def unwrap_json(payload):
+    """Accept a raw export or a supported CLI output envelope."""
+    if not isinstance(payload, dict) or "schema_version" not in payload:
+        return payload
+    version = payload["schema_version"]
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise click.ClickException(f"Unsupported JSON schema version: {version!r}.")
+    return payload.get("data")

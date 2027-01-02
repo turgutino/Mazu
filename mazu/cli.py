@@ -34,8 +34,13 @@ from mazu.memory.belief_log import BeliefShadowLogStore
 from mazu.memory.consolidate import apply_consolidation, find_duplicate_clusters
 from mazu.memory.retrieval import explain_retrieval
 from mazu.memory.staleness import DEFAULT_STALE_DAYS, apply_archival, find_stale_candidates
-from mazu.memory.store import FUZZY_DUPLICATE_THRESHOLD, MemoryStore
-from mazu.output import emit_json, row_to_dict
+from mazu.memory.store import (
+    FUZZY_DUPLICATE_THRESHOLD,
+    VALID_CATEGORIES,
+    VALID_SOURCES,
+    MemoryStore,
+)
+from mazu.output import emit_json, row_to_dict, unwrap_json
 from mazu.runs.router import TASK_TYPES, model_stats_by_task_type, suggest_model
 from mazu.runs.store import RunStore
 from mazu.skills.manager import SkillManager
@@ -1932,6 +1937,144 @@ def memory_stats(use_global: bool) -> None:
         click.echo(f"\nOldest: [{stats['oldest']['id']}] {stats['oldest']['title']} ({stats['oldest']['created_at']})")
     if stats["newest"]:
         click.echo(f"Newest: [{stats['newest']['id']}] {stats['newest']['title']} ({stats['newest']['created_at']})")
+
+
+def _parse_memory_import_entries(file_path: Path) -> list[dict]:
+    """Read and validate a memory JSON payload before opening or mutating SQLite."""
+    try:
+        raw = file_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise click.ClickException(f"Cannot read {file_path}: {exc}") from exc
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise click.ClickException(
+            f"Invalid JSON in {file_path}: {exc.msg} (line {exc.lineno}, column {exc.colno})."
+        ) from exc
+
+    entries = unwrap_json(payload)
+    if not isinstance(entries, list):
+        raise click.ClickException(
+            "Invalid memory JSON schema: expected a JSON array of memory objects."
+        )
+
+    validated: list[dict] = []
+    for idx, item in enumerate(entries, start=1):
+        if not isinstance(item, dict):
+            raise click.ClickException(f"Entry #{idx} must be a JSON object.")
+
+        for field in ("category", "title", "body"):
+            val = item.get(field)
+            if not isinstance(val, str) or not val.strip():
+                raise click.ClickException(
+                    f"Entry #{idx} is missing required non-empty string field '{field}'."
+                )
+
+        category = item["category"].strip()
+        if category not in VALID_CATEGORIES:
+            raise click.ClickException(
+                f"Entry #{idx} has invalid category {category!r}; "
+                f"expected one of: {', '.join(VALID_CATEGORIES)}."
+            )
+
+        flags = {}
+        for flag in ("pinned", "archived"):
+            value = item.get(flag)
+            if value is not None and not (isinstance(value, int) and value in (0, 1)):
+                raise click.ClickException(f"Entry #{idx} field '{flag}' must be a boolean.")
+            flags[flag] = bool(value)
+
+        raw_paths = item.get("file_paths")
+        if raw_paths is None:
+            file_paths: list[str] | str | None = None
+        elif isinstance(raw_paths, str) or (
+            isinstance(raw_paths, list) and all(isinstance(p, str) for p in raw_paths)
+        ):
+            file_paths = raw_paths
+        else:
+            raise click.ClickException(
+                f"Entry #{idx} field 'file_paths' must be a string or list of strings."
+            )
+
+        raw_tags = item.get("tags", "")
+        if raw_tags is None:
+            tags = ""
+        elif isinstance(raw_tags, str):
+            tags = raw_tags
+        elif isinstance(raw_tags, list) and all(isinstance(t, str) for t in raw_tags):
+            tags = ",".join(t.strip() for t in raw_tags if t.strip())
+        else:
+            raise click.ClickException(
+                f"Entry #{idx} field 'tags' must be a string or list of strings."
+            )
+
+        raw_source = item.get("source", "explicit")
+        source = "explicit" if raw_source is None else raw_source
+        if not isinstance(source, str) or source not in VALID_SOURCES:
+            raise click.ClickException(
+                f"Entry #{idx} has invalid source {source!r}; "
+                f"expected one of: {', '.join(VALID_SOURCES)}."
+            )
+
+        validated.append(
+            {
+                "category": category,
+                "title": item["title"],
+                "body": item["body"],
+                "tags": tags,
+                "source": source,
+                **flags,
+                "file_paths": file_paths,
+            }
+        )
+    return validated
+
+
+@memory.command("import")
+@click.argument("file_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--global",
+    "use_global",
+    is_flag=True,
+    default=False,
+    help="Import into the global store (~/.mazu/global_memory.db) instead of this project's.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Preview how many memories would be added vs skipped without writing.",
+)
+def memory_import(file_path: Path, use_global: bool, dry_run: bool) -> None:
+    """Import memories from a JSON file, skipping exact (category, title, body) duplicates."""
+    entries = _parse_memory_import_entries(file_path)
+    db_path = _global_memory_db_path() if use_global else _memory_db_path(Path.cwd())
+
+    unique = {}
+    for entry in entries:
+        key = (entry["category"], entry["title"], entry["body"])
+        unique.setdefault(key, entry)
+
+    existing = MemoryStore.matching_keys(db_path, unique)
+    added = len(unique) - len(existing)
+    skipped = len(entries) - added
+    if not dry_run and added:
+        store = MemoryStore(db_path)
+        try:
+            for key, entry in unique.items():
+                if key not in existing:
+                    store.add(**entry)
+        finally:
+            store.close()
+
+    if dry_run:
+        click.echo(f"Dry run: {added} would be added, {skipped} skipped (nothing written).")
+    else:
+        click.echo(
+            f"Imported {added} memor{'y' if added == 1 else 'ies'}, "
+            f"skipped {skipped} duplicate{'s' if skipped != 1 else ''}."
+        )
 
 
 # Below this many logged shadow decisions, any distribution/accuracy claim would

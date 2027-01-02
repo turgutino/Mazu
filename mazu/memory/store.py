@@ -1,6 +1,7 @@
 import re
 import sqlite3
-from contextlib import contextmanager
+from collections.abc import Iterable
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar
@@ -9,6 +10,16 @@ from weakref import WeakSet
 from mazu.memory.embeddings import serialize_embedding
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+
+VALID_CATEGORIES: tuple[str, ...] = (
+    "decision",
+    "convention",
+    "mistake",
+    "task_outcome",
+    "fact",
+    "user_preference",
+)
+VALID_SOURCES: tuple[str, ...] = ("explicit", "auto_extracted")
 
 _WORD_RE = re.compile(r"[a-zA-Z0-9]+")
 
@@ -128,6 +139,7 @@ class MemoryStore:
         embedding: list[float] | None = None,
         file_paths: list[str] | str | None = None,
         git_commit: str | None = None,
+        archived: bool = False,
     ) -> int:
         now = _now()
         embedding_json = serialize_embedding(embedding) if embedding is not None else None
@@ -140,16 +152,16 @@ class MemoryStore:
             file_paths_str = None
         cur = self.conn.execute(
             "INSERT INTO memories "
-            "(created_at, updated_at, category, title, body, tags, source, session_id, pinned, embedding, file_paths, git_commit) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(created_at, updated_at, category, title, body, tags, source, session_id, pinned, embedding, file_paths, git_commit, archived) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 now, now, category, title, body, tags, source, session_id,
-                int(pinned), embedding_json, file_paths_str, git_commit,
+                int(pinned), embedding_json, file_paths_str, git_commit, int(archived),
             ),
         )
         self.conn.commit()
         new_id = cur.lastrowid
-        if file_paths_str:
+        if file_paths_str and not archived:
             self._auto_link_shared_files(new_id, file_paths_str)
         return new_id
 
@@ -256,6 +268,20 @@ class MemoryStore:
             if score > best_score:
                 best_row, best_score = candidate, score
         return best_row if best_score >= fuzzy_threshold else None
+
+    @staticmethod
+    def matching_keys(
+        db_path: Path, keys: Iterable[tuple[str, str, str]],
+    ) -> set[tuple[str, str, str]]:
+        """Check exact matches without creating or migrating the database on preview."""
+        if not db_path.exists():
+            return set()
+        sql = (
+            "SELECT 1 FROM memories WHERE superseded_by IS NULL "
+            "AND category = ? AND title = ? AND body = ? LIMIT 1"
+        )
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            return {key for key in keys if conn.execute(sql, key).fetchone()}
 
     def search(
         self, query: str = "", category: str | None = None, limit: int = 20

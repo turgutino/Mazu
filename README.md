@@ -159,6 +159,7 @@ mazu memory pin ID | unpin ID | edit ID | forget ID | supersede OLD NEW
 mazu memory consolidate --dry-run # preview near-duplicate merging, then run without --dry-run
 mazu memory stale [--auto]        # find (or archive) memories that look stale
 mazu memory stats
+mazu memory import FILE [--global] [--dry-run]
 ```
 
 Categories: `decision`, `convention`, `mistake`, `task_outcome`, `fact` (project) and `user_preference` (global). Memories are written two ways: explicitly when the agent calls `remember`, and by a cheap end-of-session extraction pass (at most 5 per session, de-duplicated against existing entries by title and word overlap). At most 15 memories and about 8,000 characters are injected per session; pinned memories and the three most recent mistakes are always included.
